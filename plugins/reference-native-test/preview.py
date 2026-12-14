@@ -33,6 +33,7 @@ THUMB_EDGE = 480
 THUMB_ALPHA = {'.png', '.gif', '.webp', '.svg'}
 THUMB_BATCH = 12
 THUMB_CACHE_LIMIT = 800
+THUMB_BYTES = 400 * 1024
 # The renderer waits up to 8 s per file for Quick Look and does the files one
 # after another, so a batch can legitimately take 8 s each. The budget must
 # cover that worst case: capping it lower throws away a whole batch's work.
@@ -186,7 +187,7 @@ class PreviewService:
         if getattr(info, 'st_flags', 0) & SF_DATALESS:
             return {**common, 'kind': 'unsupported', 'reason': 'icloud',
                     'message': '文件仍在 iCloud 中，尚未下载到本机。可用默认应用打开，下载后再预览。'}
-        if ext in DOCUMENT:
+        if ext in DOCUMENT and (stat.S_ISREG(info.st_mode) or (ext == '.rtfd' and stat.S_ISDIR(info.st_mode))):
             return {**common, **self._document_text(source)}
         if stat.S_ISDIR(info.st_mode):
             return {**common, 'kind': 'unsupported', 'reason': 'package', 'message': '文件包无法在面板内预览，可用默认应用打开。'}
@@ -300,7 +301,7 @@ class PreviewService:
 
     def release(self, lease_id, owner):
         with self.lock:
-            if self.leases.get(lease_id, {}).get('owner') == owner:
+            if isinstance(lease_id, str) and self.leases.get(lease_id, {}).get('owner') == owner:
                 self._remove(lease_id)
 
     def retain(self, paths, owner):
@@ -322,7 +323,7 @@ class PreviewService:
     def _read_chunk(self, lease_id, owner, offset):
         with self.lock:
             self._expire()
-            lease = self.leases.get(lease_id)
+            lease = self.leases.get(lease_id) if isinstance(lease_id, str) else None
             if not owner or not lease or lease['owner'] != owner:
                 raise ToolError('预览已关闭或过期，请重试', 'expired')
             lease['expires'] = time.monotonic() + 3600
@@ -377,11 +378,17 @@ class Thumbnails:
             meta = json.loads((self.cache_dir() / (key + '.json')).read_text())
         except (OSError, ValueError):
             return None
-        if not isinstance(meta, dict):
+        if not isinstance(meta, dict) or meta.get('status') not in ('ok', 'none'):
             return None
-        name = meta.get('file')
-        if meta.get('status') == 'ok' and (not isinstance(name, str) or not (self.cache_dir() / name).is_file()):
-            return None
+        if meta['status'] == 'ok':
+            mime = meta.get('mime')
+            if mime not in ('image/jpeg', 'image/png'):
+                return None
+            if meta.get('file') != key + ('.jpg' if mime == 'image/jpeg' else '.png'):
+                return None
+            path = self.cache_dir() / meta['file']
+            if path.is_symlink() or not path.is_file():
+                return None
         return meta
 
     def get(self, paths):
@@ -404,16 +411,26 @@ class Thumbnails:
                 results[path] = cached
         if todo:
             with self.lock:
-                results.update(self._generate(todo))
+                # Another batch may have filled these misses while we waited.
+                remaining = []
+                for path, key in todo:
+                    cached = self._cached(key)
+                    if cached is None:
+                        remaining.append((path, key))
+                    else:
+                        results[path] = cached
+                if remaining:
+                    results.update(self._generate(remaining))
         output = {}
         for path, meta in results.items():
             item = {k: meta[k] for k in ('status', 'mime', 'width', 'height', 'duration') if k in meta}
             if meta.get('status') == 'ok':
                 try:
-                    data = (self.cache_dir() / meta['file']).read_bytes()
+                    with (self.cache_dir() / meta['file']).open('rb') as stream:
+                        data = stream.read(THUMB_BYTES + 1)
                 except (OSError, KeyError, TypeError):
                     data = b''
-                if data and len(data) <= 400 * 1024:
+                if data and len(data) <= THUMB_BYTES:
                     item['data'] = base64.b64encode(data).decode('ascii')
                 else:
                     item['status'] = 'none'
@@ -432,14 +449,16 @@ class Thumbnails:
                 items = json.loads(rendered.stdout) if rendered.returncode == 0 else None
             except (OSError, subprocess.TimeoutExpired, ValueError):
                 items = None
-            if not isinstance(items, list) or len(items) != len(todo):
+            if (not isinstance(items, list) or len(items) != len(todo)
+                    or not all(isinstance(item, dict) for item in items)):
                 # Renderer missing or failed: answer without caching anything.
                 return {path: {'status': 'none'} for path, _ in todo}
             for (path, key), item in zip(todo, items):
                 meta = {k: item[k] for k in ('status', 'mime', 'width', 'height', 'duration') if k in item}
                 if item.get('status') == 'ok':
-                    source = Path(item.get('file', ''))
-                    if source.parent != Path(folder) or not source.is_file():
+                    source = Path(item['file']) if isinstance(item.get('file'), str) else None
+                    if (not source or source.parent != Path(folder) or source.suffix not in ('.jpg', '.png')
+                            or source.is_symlink() or not source.is_file() or source.stat().st_size > THUMB_BYTES):
                         meta = {'status': 'none'}
                     else:
                         name = key + source.suffix
@@ -447,21 +466,29 @@ class Thumbnails:
                         os.chmod(cache / name, 0o600)
                         meta['file'] = name
                 if meta.get('status') in ('ok', 'none'):
-                    (cache / (key + '.json')).write_text(json.dumps(meta))
+                    # Publish only complete metadata to concurrent backends.
+                    output = tempfile.NamedTemporaryFile(dir=cache, mode='w', delete=False)
+                    try:
+                        with output:
+                            json.dump(meta, output)
+                        os.replace(output.name, cache / (key + '.json'))
+                    finally:
+                        Path(output.name).unlink(missing_ok=True)
                 results[path] = meta
         self._prune(cache)
         return results
 
     @staticmethod
     def _prune(cache):
-        # The cache is shared by every backend, so an entry can vanish between
-        # the glob and the stat.
-        def mtime(path):
+        metas = [p for p in cache.glob('*.json') if re.fullmatch('[0-9a-f]{64}', p.stem)]
+        if len(metas) <= THUMB_CACHE_LIMIT:
+            return
+        dated = []
+        for meta in metas:
             try:
-                return path.stat().st_mtime
+                dated.append((meta.stat().st_mtime_ns, meta))
             except OSError:
-                return 0
-        metas = sorted(cache.glob('*.json'), key=mtime)
-        for meta in metas[:max(0, len(metas) - THUMB_CACHE_LIMIT)]:
-            for path in cache.glob(meta.stem + '.*'):
-                path.unlink(missing_ok=True)
+                continue  # Another backend already evicted this item.
+        for _, meta in sorted(dated)[:-THUMB_CACHE_LIMIT]:
+            for suffix in ('.json', '.jpg', '.png'):
+                meta.with_suffix(suffix).unlink(missing_ok=True)

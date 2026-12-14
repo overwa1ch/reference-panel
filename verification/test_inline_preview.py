@@ -167,6 +167,7 @@ class InlinePreviewTests(unittest.TestCase):
         self.assertEqual((clamped['page'], clamped['pageCount']), (2, 2))
         self.assertEqual(pdf.read_bytes(), before)
 
+    @patch.dict("os.environ", REFERENCE_PROJECT_ROOT="")
     def test_dispatch_scopes_paths_and_returns_bytes_only_to_widget(self):
         meta = {'threadId': 'fixture-inline-A'}
         with patch.object(probe, 'LOG', self.folder / 'log.jsonl'), patch.object(probe, 'LIST_DIR', self.folder / 'lists'), \

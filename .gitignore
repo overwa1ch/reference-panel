@@ -11,5 +11,7 @@ node_modules/
 /dist/
 /build/
 /tmp/
+/output/
+/.playwright-cli/
 /verification/runs/
 /plugins/reference-native-test/bin/

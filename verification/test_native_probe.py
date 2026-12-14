@@ -7,7 +7,6 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 
 SERVER = Path(__file__).resolve().parents[1] / "plugins/reference-native-test/server.py"
@@ -21,7 +20,7 @@ class NativeProbeTests(unittest.TestCase):
         run = subprocess.run(
             ["/usr/bin/python3", str(SERVER)], input="".join(json.dumps(r) + "\n" for r in requests),
             text=True, capture_output=True, timeout=10, check=True,
-            env={**os.environ, "REFERENCE_PROBE_LOG": str(log), "REFERENCE_STATE_DIR": str(log.parent / "state")},
+            env={**os.environ, "REFERENCE_PROJECT_ROOT": "", "REFERENCE_PROBE_LOG": str(log), "REFERENCE_STATE_DIR": str(log.parent / "state")},
         )
         self.assertEqual(run.stderr, "")
         # Slow tools answer from a worker pool, so order replies by request id.
@@ -90,10 +89,6 @@ class NativeProbeTests(unittest.TestCase):
 
 
 class NativePickerTests(unittest.TestCase):
-    @staticmethod
-    def picker_output(value, returncode=0, stderr=""):
-        return SimpleNamespace(returncode=returncode, stdout=json.dumps(value), stderr=stderr)
-
     def test_multi_select_real_paths_and_separate_log(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

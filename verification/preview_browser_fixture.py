@@ -18,6 +18,7 @@ from test_inline_preview import probe, make_pdf, ROOT
 
 def main():
     import tempfile
+    os.environ.pop("REFERENCE_PROJECT_ROOT", None)
     with tempfile.TemporaryDirectory(prefix='reference-browser-fixture-') as folder:
         folder = Path(folder)
         probe.LOG = folder / 'snapshots.jsonl'
@@ -62,7 +63,9 @@ if(m.method==='ui/initialize')result={hostInfo:{name:'local-fixture',version:'1'
 else if(m.method==='tools/call'){const response=await fetch('TOKEN/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(m.params)});result=await response.json();if(result.error)throw Error(result.error);}
 else result={};frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,result},location.origin);
 }catch(error){frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,error:{message:error.message}},location.origin);}});</script>'''
-        page = page.replace('TOKEN', token).replace('HOST', json.dumps(host_context)).replace('WIDTH', os.environ.get('REFERENCE_FIXTURE_WIDTH', '440'))
+        width = int(os.environ.get('REFERENCE_FIXTURE_WIDTH', '440'))
+        page = page.replace('TOKEN', token).replace('WIDTH', str(width))
+        page = page.replace('HOST', json.dumps(host_context).replace('<', r'\u003c'))
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -85,6 +88,9 @@ else result={};frame.contentWindow.postMessage({jsonrpc:'2.0',id:m.id,result},lo
             def do_GET(self):
                 if not self.allowed():
                     self.send_error(403)
+                elif self.path == '/favicon.ico':
+                    self.send_response(204)
+                    self.end_headers()
                 elif self.path == token:
                     self.send(page, 'text/html; charset=utf-8')
                 elif self.path == token + '/panel':

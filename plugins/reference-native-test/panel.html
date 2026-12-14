@@ -92,6 +92,14 @@
   #picker-status { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .link-button { flex: none; border: 0; padding: 0; background: transparent; color: var(--text); font-size: var(--fs-xs); font-weight: var(--fw-medium); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
   .standalone-note { margin: 12px var(--gutter) 0; color: var(--muted); font-size: var(--fs-xs); line-height: 1.7; }
+  .project-bar { display: flex; align-items: center; gap: 6px; margin: 10px var(--gutter) 0; }
+  .project-label { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-xs); }
+  .project-bar .ghost { flex: none; padding: 0 6px; }
+  #choose-project { display: inline-flex; align-items: center; gap: 4px; }
+  .transfer-box { margin: 6px var(--gutter) 0; padding: 10px; border-radius: var(--r-sm); background: var(--well); font-size: var(--fs-xs); }
+  .transfer-box p { margin: 0 0 8px; overflow-wrap: anywhere; white-space: pre-line; }
+  .transfer-actions { display: flex; justify-content: flex-end; gap: 6px; }
+  #choose-project svg { width: 14px; height: 14px; }
 
   main { position: relative; flex: 1; padding: 0 var(--gutter) 16px; }
 
@@ -111,16 +119,17 @@
     background: repeating-conic-gradient(color-mix(in srgb, var(--text) 6%, var(--wash)) 0 25%, var(--wash) 0 50%) 0 0 / 16px 16px; }
   .preview-stage[data-kind="pdf"] { height: auto; min-height: 200px; max-height: min(70vh, 640px); place-items: start center; padding: 14px; }
   .preview-stage[data-kind="message"] { height: 200px; }
-  .preview-stage[data-kind="text"] { height: auto; min-height: 120px; max-height: min(60vh, 520px); place-items: stretch; background: var(--surface); }
+  .preview-stage[data-kind="text"] { display: block; height: auto; min-height: 120px; max-height: min(60vh, 520px); background: var(--surface); }
   .preview-stage[data-kind="html"] { height: min(68vh, 720px); min-height: 280px; overflow: hidden; background: #fff; }
   #preview-content { width: 100%; height: 100%; min-height: 0; display: grid; place-items: center; transition: opacity .15s; }
+  .preview-stage[data-kind="text"] #preview-content:not(:empty) { display: block; height: auto; }
   #preview-content:empty { display: none; }
   #preview-content video { display: block; width: 100%; height: 100%; object-fit: contain; }
   #preview-content audio { width: 100%; }
   #preview-content iframe { display: block; border: 0; width: 100%; height: 100%; background: #fff; }
   #preview-content img { display: block; max-width: 100%; max-height: min(60vh, 560px); object-fit: contain; }
   .preview-stage[data-kind="pdf"] #preview-content img { width: 100%; max-height: none; height: auto; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1px rgb(0 0 0 / .06), 0 2px 8px -2px rgb(0 0 0 / .18); }
-  #preview-content pre { align-self: stretch; justify-self: stretch; width: 100%; margin: 0; padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-xs)/1.7 var(--mono); color: var(--text); }
+  #preview-content pre { width: 100%; margin: 0; padding: 14px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-xs)/1.7 var(--mono); color: var(--text); }
   .preview-message { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; color: var(--muted); font-size: var(--fs-xs); line-height: 1.7; background: var(--wash); }
   .preview-message > svg { width: 28px; height: 28px; stroke-width: 1.3; color: var(--subtle); }
   .preview-message.error > svg, .preview-message.error #preview-message-text { color: var(--danger); }
@@ -280,15 +289,19 @@
   .diagnostic-body p { margin: 8px 0; line-height: 1.7; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px; }
   .status { color: var(--muted); font-size: var(--fs-xs); line-height: 1.7; overflow-wrap: anywhere; }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.6 var(--mono); padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--r-xs); max-height: 200px; overflow: auto; margin: 4px 0 0; color: var(--muted); }
+  .diagnostic-body pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.6 var(--mono); padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--r-xs); max-height: 200px; overflow: auto; margin: 4px 0 0; color: var(--muted); }
   .raw { margin-top: 12px; }
   .raw summary { cursor: pointer; }
 
   /* Expanded preview: the board takes the whole panel. */
-  body.expanded #empty-state, body.expanded #selection-area, body.expanded #selection-help, body.expanded .diagnostics { display: none !important; }
-  body.expanded .preview-stage, body.expanded .preview-stage[data-kind] { height: calc(100vh - var(--header) - 116px); max-height: none; aspect-ratio: auto; min-height: 200px; }
+  body.expanded { height: 100vh; }
+  body.expanded :is(#project-bar, #transfer-box, #shelf-filters, #category-editor, #filter-empty, #empty-state, #selection-area, #selection-help, .diagnostics) { display: none !important; }
+  body.expanded main, body.expanded .preview-board { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  body.expanded .preview-stage, body.expanded .preview-stage[data-kind] { flex: 1; height: auto; min-height: 0; max-height: none; aspect-ratio: auto; }
+  body.expanded :is(.preview-heading, .preview-bottom) { flex: none; }
   body.expanded #preview-content img { max-height: none; }
-  body.expanded .preview-stage[data-kind="image"] #preview-content img { max-height: calc(100vh - var(--header) - 116px); }
+  body.expanded .preview-stage[data-kind="image"] #preview-content { grid-template-rows: minmax(0, 1fr); }
+  body.expanded .preview-stage[data-kind="image"] #preview-content img { max-height: 100%; }
 
   @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
   @keyframes fade { from { opacity: 0; } }
@@ -332,7 +345,19 @@
     <button id="choose" class="add-button" type="button" title="选择文件，支持多选" disabled><svg aria-hidden="true" viewBox="0 0 16 16"><use href="#icon-plus"/></svg><span id="choose-label">添加</span></button>
   </div>
 </header>
-<p id="scope-label" class="standalone-note" hidden></p>
+<div id="project-bar" class="project-bar" hidden>
+  <p id="scope-label" class="project-label" aria-live="polite"></p>
+  <button id="choose-project" class="ghost" type="button" title="选择项目目录，加载该项目已有的参考" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-folder"/></svg>选择项目</button>
+  <button id="transfer-project" class="ghost" type="button" title="查看上一个项目的参考数量，确认后再合并" hidden disabled>迁移参考</button>
+  <button id="auto-project" class="ghost" type="button" title="取消手动选择，等待自动识别当前聊天的项目" hidden disabled>自动识别</button>
+</div>
+<section id="transfer-box" class="transfer-box" aria-label="确认迁移参考" hidden>
+  <p id="transfer-summary" aria-live="polite"></p>
+  <div class="transfer-actions">
+    <button id="transfer-cancel" class="ghost" type="button">取消</button>
+    <button id="transfer-confirm" class="add-button" type="button">确认合并</button>
+  </div>
+</section>
 <p id="standalone-note" class="standalone-note" hidden>这是界面源文件预览，未连接插件后台。请从 Codex 对话侧栏打开「参考」。</p>
 <div id="shelf-filters" class="shelf-filters" hidden>
   <div id="category-tabs" class="category-tabs" role="group" aria-label="按分类筛选"></div>
@@ -384,7 +409,7 @@
 </main>
 <div class="drop-overlay" aria-hidden="true"><div class="drop-card"><span class="drop-icon"><svg viewBox="0 0 16 16"><use href="#icon-plus"/></svg></span><strong id="drop-title">松开添加参考</strong><span>仅保存路径，不复制原文件</span></div></div>
 <details class="diagnostics">
-  <summary><svg class="chevron" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-next"/></svg>诊断信息<span class="version">0.9.2</span></summary>
+  <summary><svg class="chevron" aria-hidden="true" viewBox="0 0 24 24"><use href="#icon-next"/></svg>诊断信息<span class="version">0.9.3-local.4</span></summary>
   <div class="diagnostic-body">
     <div id="bridge" class="status">正在连接…</div>
     <div class="row"><button id="refresh" class="pill" type="button" disabled>刷新</button><button id="save" class="pill" type="button" disabled>保存记录</button><button id="copy" class="pill" type="button">复制诊断</button></div>
@@ -404,12 +429,14 @@
 (() => {
   'use strict';
   const $ = id => document.getElementById(id);
-  const VERSION = '0.9.2';
+  const VERSION = '0.9.3-local.4';
   const state = { schema: 3, panelInstance: crypto.randomUUID(), openedAt: new Date().toISOString(), host: {}, toolContext: null, drops: [], selections: [], references: [], events: [] };
   const pending = new Map(); let rpcId = 0, ready = false, picking = false, resolving = false, actionBusy = false;
   // List persistence: local edits are ops replayed onto the server's latest list.
   let listRevision = null, listLoaded = false, restoreError = null, pendingOps = [], saveLoop = null;
   let listScope = 'conversation', scopeId = null, project = null, projectLookup = null;
+  let contextSerial = 0, changingProject = false;
+  let transferToken = null, transferPlan = null;
   let categoryFilter = null, searchQuery = '', categoryTargets = [];
   // Explicit multi-selection (Cmd/Shift click, Cmd+A); a plain click previews instead.
   let selected = new Set(), anchorPath = null, lastUndo = null, statusTimer = null, hostVariables = [];
@@ -483,6 +510,18 @@
   }
   const iconFor = kind => kind==='html' ? 'text' : kind==='file' ? 'file' : kind;
   const PAGE_KINDS = new Set(['pdf','document','text']);
+  function decodeBytes(data,buffer=null) {
+    if(buffer && typeof buffer.setFromBase64==='function') {
+      const {read,written}=buffer.setFromBase64(data);
+      if(read!==data.length) throw Error('预览数据超出分块大小，请重试');
+      return buffer.subarray(0,written);
+    }
+    if(!buffer && typeof Uint8Array.fromBase64==='function') return Uint8Array.fromBase64(data);
+    const decoded=atob(data), bytes=buffer || new Uint8Array(decoded.length);
+    if(decoded.length>bytes.length) throw Error('预览数据超出分块大小，请重试');
+    for(let i=0;i<decoded.length;i++) bytes[i]=decoded.charCodeAt(i);
+    return bytes.subarray(0,decoded.length);
+  }
   function duration(seconds) {
     if(!(seconds>0)) return '';
     const total=Math.round(seconds), h=Math.floor(total/3600), m=Math.floor(total%3600/60), sec=String(total%60).padStart(2,'0');
@@ -515,9 +554,9 @@
     const root=document.documentElement;
     if(context.theme==='light' || context.theme==='dark') root.style.colorScheme=context.theme;
     const variables=context.styles?.variables;
-    if(!variables || typeof variables!=='object') return;
     hostVariables.forEach(name=>root.style.removeProperty(name));
     hostVariables=[];
+    if(!variables || typeof variables!=='object') return;
     for(const [name,value] of Object.entries(variables)) {
       if(/^--[a-z0-9-]+$/i.test(name) && typeof value==='string' && value.length<300 && !/url\(/i.test(value)) {
         root.style.setProperty(name,value); hostVariables.push(name);
@@ -554,13 +593,14 @@
     return out;
   }
   function commit(op) {
-    if(!ready) return;
+    if(!ready || changingProject) return false;
     pendingOps.push(op);
     state.references=applyOps(state.references,[op]);
     const paths=new Set(state.references.map(f=>f.path));
     selected=new Set([...selected].filter(p=>paths.has(p)));
     if(activePreview && !paths.has(activePreview.file.path)) closePreview();
     renderFiles(); void persist();
+    return true;
   }
   function adoptList(references, revision) {
     if(!Array.isArray(references) || typeof revision!=='number') return;
@@ -575,7 +615,10 @@
       // offer reveal/open for a path the shelf no longer holds.
       if(fresh) activePreview.file=fresh; else closePreview();
     }
-    if(pendingOps.length) void persist();
+    if(menuTrigger && !paths.has(menuTrigger.path)) closeMenu();
+    if(categoryTargets.some(path=>!paths.has(path))) closeCategoryEditor();
+    if(anchorPath && !paths.has(anchorPath)) anchorPath=null;
+    if(pendingOps.length && !saveLoop) void persist();
   }
   function persist() {
     if(saveLoop || !ready) return saveLoop || Promise.resolve(!pendingOps.length);
@@ -588,8 +631,8 @@
           if(outcome?.status==='saved') { listRevision=outcome.revision; listLoaded=true; pendingOps.splice(0,sent); attempt=-1; continue; }
           if(outcome?.status==='conflict') {
             // Another panel or an unread list won: replay our edits onto it.
-            listRevision=outcome.revision; listLoaded=true;
-            state.references=applyOps(outcome.references || [],pendingOps); renderFiles(); continue;
+            if(!Array.isArray(outcome.references) || !Number.isSafeInteger(outcome.revision)) throw Error('宿主返回了无效的参考列表');
+            adoptList(outcome.references,outcome.revision); renderFiles(); continue;
           }
           throw Error('宿主没有确认保存');
         } catch(error) {
@@ -597,6 +640,8 @@
           event('list-save-error',errorText(error)); return false;
         }
       }
+      if(pendingOps.length) setStatus('其他面板正在修改列表，本次操作尚未保存。',
+        {error:true,action:{label:'重试',run:()=>void persist()}});
       return !pendingOps.length;
     })().finally(()=>{ saveLoop=null; });
     return saveLoop;
@@ -680,10 +725,11 @@
   }
   function closeCategoryEditor() { $('category-editor').hidden=true; categoryTargets=[]; }
   function editCategory(paths) {
-    categoryTargets=paths.filter(p=>state.references.some(f=>f.path===p));
+    const requested=new Set(paths), matches=state.references.filter(f=>requested.has(f.path));
+    categoryTargets=matches.map(f=>f.path);
     if(!categoryTargets.length) return;
     $('category-label').textContent='设置分类 · '+categoryTargets.length+' 项';
-    const values=new Set(state.references.filter(f=>categoryTargets.includes(f.path)).map(categoryOf));
+    const values=new Set(matches.map(categoryOf));
     $('category-input').value=values.size===1?[...values][0]:'';
     $('category-options').replaceChildren(...categories().map(c=>{const option=node('option',''); option.value=c; return option;}));
     $('category-editor').hidden=false; $('category-input').focus();
@@ -736,6 +782,7 @@
     return (missing?'已失效：':'预览 ')+base+(selected.has(row.li.dataset.path)?'，已选中':'');
   }
   function updateRow(row, file) {
+    row.file=file;
     const name=nameOf(file), kind=fileKind(file), missing=isMissing(file);
     const current=activePreview?.file.path===file.path, chosen=selected.has(file.path);
     const thumb=thumbs.get(file.path);
@@ -765,7 +812,8 @@
   function renderFiles() {
     const focusBefore=$('file-list').contains(document.activeElement)?document.activeElement:null;
     renderFilters();
-    const filtered=filteredFiles(), files=visibleFiles();
+    const filtered=filteredFiles(), groups=view==='tree'?groupedFiles(filtered):null;
+    const files=groups?groups.flatMap(([c,items])=>groupOpen(c)?items:[]):filtered;
     const visiblePaths=new Set(files.map(f=>f.path)); selected=new Set([...selected].filter(p=>visiblePaths.has(p)));
     $('file-count').textContent=state.references.length ? String(state.references.length) : '';
     const empty=state.references.length===0;
@@ -777,9 +825,17 @@
     const scopeText=listScope==='project'?'同一项目的所有对话共用这份列表':listScope==='shared'?'所有对话共用这份列表':'列表跟随当前对话';
     $('empty-text').textContent=restoreError && empty ? restoreError : '拖入视频、图片或文档，或点「添加」多选\n'+scopeText+'，仅保存路径';
     $('file-count').title=scopeText;
-    $('scope-label').hidden=listScope!=='project' && projectLookup!=='failed';
-    $('scope-label').textContent=listScope==='project'?(project?.name || '当前项目')+(projectLookup==='cached'?' · 上次确认的项目':' · 项目共享'):'项目识别失败 · 暂按对话保存';
-    $('scope-label').title=project?.root || (projectLookup==='failed'?'尚未取得项目目录，当前参考没有在项目内共享':'');
+    const manualProject=projectLookup==='manual', automaticProject=listScope==='project' && !manualProject;
+    $('project-bar').hidden=!ready || !listLoaded;
+    $('scope-label').hidden=false;
+    $('scope-label').textContent=listScope==='project'?(project?.name || '当前项目')+(manualProject?' · 手动选择':projectLookup==='cached'?' · 上次确认的项目':' · 项目共享'):'尚未识别项目 · '+(listScope==='shared'?'所有对话共享':'暂按对话保存');
+    $('scope-label').title=project?.root || (listScope==='shared'?'宿主未提供对话身份':'可先选择项目目录，发送消息后继续自动识别');
+    $('choose-project').hidden=automaticProject || listScope==='shared';
+    $('auto-project').hidden=!manualProject;
+    $('transfer-project').hidden=!automaticProject || !transferToken || !!transferPlan;
+    $('transfer-box').hidden=!transferPlan;
+    $('transfer-project').disabled=$('transfer-confirm').disabled=$('transfer-cancel').disabled=!ready || picking || resolving;
+    $('choose-project').disabled=$('auto-project').disabled=!ready || !listLoaded || !scopeId || picking || resolving;
     $('empty-retry').hidden=!(restoreError && empty); $('empty-add').hidden=Boolean(restoreError);
     const list=$('file-list');
     const wanted=new Set(files.map(f=>f.path));
@@ -789,7 +845,7 @@
     if(view==='tree') list.setAttribute('aria-multiselectable','true'); else list.removeAttribute('aria-multiselectable');
     const rendered=file=>{ const row=rowParts(file); updateRow(row,file); return row.li; };
     if(view==='tree') {
-      const groups=groupedFiles(filtered), names=new Set(groups.map(([c])=>c));
+      const names=new Set(groups.map(([c])=>c));
       for(const [c,g] of treeGroups) if(!names.has(c)) { g.li.remove(); treeGroups.delete(c); }
       const branches=groups.map(([c,items])=>{
         const group=treeGroup(c,items.length);
@@ -835,7 +891,7 @@
   const thumbKey = file => [file.path,file.size,file.lastModified].join('|');
   function requestThumb(path) {
     if(view==='tree') return;
-    const file=state.references.find(f=>f.path===path);
+    const file=rows.get(path)?.file;
     if(!file || isMissing(file)) return;
     const key=thumbKey(file), current=thumbs.get(path);
     if(current && current.key===key) return;
@@ -859,6 +915,7 @@
         if(!await flushList()) break;
         const batch=[...new Set(thumbQueue.splice(0,6))].filter(p=>thumbs.get(p)?.state==='pending');
         if(!batch.length) continue;
+        const requested=new Map(batch.map(path=>[path,thumbs.get(path)]));
         let items={};
         // The renderer may spend 8 s on each file, so the wait must cover the
         // whole batch: a shorter timeout throws away work already done.
@@ -866,21 +923,27 @@
         catch(error) { event('thumbnail-error',errorText(error)); }
         for(const path of batch) {
           const thumb=thumbs.get(path), item=items[path];
-          if(!thumb || thumb.state!=='pending') continue;
+          if(thumb!==requested.get(path) || thumb?.state!=='pending') continue;
           if(item?.duration>0) thumb.duration=item.duration;
           if(item?.status==='ok' && /^image\/(jpeg|png)$/.test(item.mime) && typeof item.data==='string' && item.data.length<600000) {
-            const decoded=atob(item.data), bytes=new Uint8Array(decoded.length);
-            for(let i=0;i<decoded.length;i++) bytes[i]=decoded.charCodeAt(i);
-            thumb.url=URL.createObjectURL(new Blob([bytes],{type:item.mime})); thumb.state='ready';
+            try {
+              thumb.url=URL.createObjectURL(new Blob([decodeBytes(item.data)],{type:item.mime})); thumb.state='ready';
+            } catch { thumb.state='none'; }
           } else thumb.state='none';
         }
-        renderFiles();
+        for(const path of batch) {
+          const row=rows.get(path);
+          if(row && row.file && requested.get(path)===thumbs.get(path)) updateRow(row,row.file);
+        }
         if(activePreview && batch.includes(activePreview.file.path)) paintThumb($('preview-icon'),activePreview.file,fileKind(activePreview.file));
       }
     } finally { thumbBusy=false; }
   }
   function setView(next) {
     cancelMarquee(); view=next; closeMenu();
+    if(view==='grid' && thumbObserver) {
+      for(const {li} of rows.values()) { thumbObserver.unobserve(li); thumbObserver.observe(li); }
+    }
     try { localStorage.setItem('codex-reference-panel.view',view); } catch { /* storage may be unavailable */ }
     renderFiles();
   }
@@ -1058,19 +1121,20 @@
   window.addEventListener('pagehide',cancelMarquee);
 
   function removeReferences(paths, {focusAfter=false}={}) {
-    const order=state.references.map(f=>f.path);
-    const items=paths.map(p=>({index:order.indexOf(p),file:state.references.find(f=>f.path===p)})).filter(i=>i.file);
+    const gone=new Set(paths), items=[];
+    state.references.forEach((file,index)=>{ if(gone.has(file.path)) items.push({index,file}); });
     if(!items.length) return;
     let nextFocus=null;
     if(focusAfter) {
-      const visible=visibleFiles().map(f=>f.path), gone=new Set(paths), last=Math.max(...paths.map(p=>visible.indexOf(p)));
+      const visible=visibleFiles().map(f=>f.path);
+      let last=visible.length-1; while(last>=0 && !gone.has(visible[last])) last--;
       nextFocus=visible.slice(last+1).find(p=>!gone.has(p)) || visible.slice(0,last).reverse().find(p=>!gone.has(p)) || null;
     }
-    commit({type:'remove',paths:items.map(i=>i.file.path)});
+    if(!commit({type:'remove',paths:items.map(i=>i.file.path)})) return;
     event('reference-removed',{count:items.length});
     lastUndo={type:'restore',items};
     setStatus(items.length>1 ? '已移除 '+items.length+' 个参考，原文件保留' : '已移除参考，原文件保留',
-      {action:{label:'撤销',run:()=>{ if(lastUndo) { commit(lastUndo); lastUndo=null; setStatus('已恢复'); } }}});
+      {action:{label:'撤销',run:()=>{ if(lastUndo && commit(lastUndo)) { lastUndo=null; setStatus('已恢复'); } }}});
     if(nextFocus) focusRow(nextFocus); else if(focusAfter) $('choose').focus();
   }
 
@@ -1153,7 +1217,7 @@
     }
     if (result?.structuredContent?.probeContext) state.toolContext = result.structuredContent.probeContext;
     renderDiagnostics();
-    return {...result?.structuredContent,referencePreview:result?._meta?.referencePreview,referenceChunk:result?._meta?.referenceChunk,referenceThumbnails:result?._meta?.referenceThumbnails};
+    return {...result?.structuredContent,transferToken:result?._meta?.transferToken,referencePreview:result?._meta?.referencePreview,referenceChunk:result?._meta?.referenceChunk,referenceThumbnails:result?._meta?.referenceThumbnails};
   }
   function answerHost(m) {
     const reply=result=>window.parent.postMessage({jsonrpc:'2.0',id:m.id,result},'*');
@@ -1189,17 +1253,36 @@
     return acceptTool(result);
   }
   async function refresh({incremental=false}={}) {
+    const serial=++contextSerial;
     try {
       const response=await callTool('read_probe_context',incremental && listLoaded ? {knownRevision:listRevision,scopeId} : {});
+      if(serial!==contextSerial) return false;
+      if(!response?.scopeId || !Number.isSafeInteger(response.listRevision) ||
+          (!response.unchanged && !Array.isArray(response.references))) throw Error('宿主返回了无效的参考列表');
+      const nextTransfer=response.transferToken || null;
+      if(response.unchanged && transferToken===nextTransfer && response.scopeId===scopeId && response.listScope===listScope &&
+         response.projectLookup===projectLookup && response.project?.root===project?.root && response.project?.name===project?.name) {
+        $('bridge').textContent='已连接原生 MCP Apps 宿主';
+        return true;
+      }
       if(response?.scopeId && scopeId && response.scopeId!==scopeId) {
-        if(pendingOps.length || saveLoop) {
-          ready=false; setBusy(false); closePreview();
-          setStatus('项目已切换，仍有未保存的参考操作。请返回原项目处理后重新打开面板。',{error:true,sticky:true});
-          return;
+        if(saveLoop) await saveLoop;
+        if(serial!==contextSerial) return false;
+        closeMenu();
+        if(pendingOps.length) {
+          ready=false; closePreview(); setBusy(false);
+          setStatus('项目已切换，仍有未保存的参考操作。请返回原项目并重试。',
+            {error:true,action:{label:'重试',run:()=>void refresh()}});
+          return false;
         }
         cancelMarquee(); closePreview(); closeCategoryEditor(); categoryFilter=null; searchQuery=''; $('reference-search').value=''; listRevision=null; listLoaded=false; selected.clear(); lastUndo=null; anchorPath=null;
-        state.references=[];
+        state.references=[]; setStatus('');
       }
+      if(!ready && scopeId && response?.scopeId===scopeId) {
+        ready=true; setBusy(false); watchShelf();
+      }
+      if(transferToken!==nextTransfer || scopeId!==response.scopeId) closeTransfer();
+      transferToken=nextTransfer;
       scopeId=response?.scopeId || null; project=response?.project || null; projectLookup=response?.projectLookup || null;
       loadTreeScope(scopeId);
       // An in-flight save will report the newer revision itself.
@@ -1208,10 +1291,14 @@
       if(!response?.unchanged) event('context-refreshed',state.toolContext?.requestMeta);
       $('bridge').textContent='已连接原生 MCP Apps 宿主';
     } catch(error) {
+      if(serial!==contextSerial) return false;
       $('bridge').textContent=errorText(error); event('context-error',errorText(error));
       if(!listLoaded) restoreError='参考列表读取失败：'+errorText(error);
+      if(!ready) setStatus('项目读取失败：'+errorText(error),{error:true,action:{label:'重试',run:()=>void refresh()}});
+      renderFiles(); return false;
     }
     renderFiles();
+    return true;
   }
   // Compact, bounded diagnostics; the reference list itself is saved separately.
   const snapshot = () => ({schema:state.schema,version:VERSION,panelInstance:state.panelInstance,openedAt:state.openedAt,
@@ -1236,6 +1323,9 @@
     actionBusy=true;
     setStatus(action==='reveal'?'正在 Finder 中定位…':'正在打开文件…',{sticky:true});
     try {
+      const originalScope=scopeId;
+      if(!await flushList()) throw Error('参考列表尚未保存，请重试');
+      if(originalScope!==scopeId) throw Error('项目已切换，请重新选择文件');
       const response=await callTool('reference_file_action',{action,path:file.path},10000);
       if(response?.fileAction?.status!=='requested') throw Error('系统没有接受文件操作');
       setStatus(action==='reveal'?'已在 Finder 中显示':'已用默认应用打开');
@@ -1282,7 +1372,12 @@
     $('progress-bar').style.width=Math.round(fraction*100)+'%';
     $('progress-label').textContent=fraction>0 ? '正在加载… '+Math.round(fraction*100)+'%' : '正在加载…';
   }
-  function setStageKind(kind) { $('preview-stage').dataset.kind=kind; $('preview-stage').style.removeProperty('--ratio'); }
+  function setStageKind(kind) {
+    const stage=$('preview-stage');
+    stage.dataset.kind=kind;
+    stage.tabIndex=kind==='text' ? 0 : -1;
+    stage.style.removeProperty('--ratio');
+  }
   function showMessage({text, iconName='file', error=false, actions=[]}) {
     setProgress(false);
     $('preview-message').hidden=false; $('preview-message').classList.toggle('error',error);
@@ -1303,11 +1398,13 @@
     $('expand-preview').setAttribute('aria-pressed',String(on));
     $('expand-preview').setAttribute('aria-label',on?'恢复列表':'放大预览'); $('expand-preview').title=on?'恢复列表':'放大预览';
     $('expand-icon').setAttribute('href',on?'#icon-collapse':'#icon-expand');
+    if(on && $('preview-stage').dataset.kind==='text') $('preview-stage').focus({preventScroll:true});
   }
   function closePreview() {
     previewSerial++; activePreview=null; clearPreviewMedia(); setProgress(false); setExpanded(false);
     $('preview-board').hidden=true; $('page-controls').hidden=true;
-    $('preview-title').textContent='预览'; $('preview-status').textContent='';
+    $('preview-title').textContent='预览'; $('preview-title').title=''; $('preview-status').textContent='';
+    $('preview-content').style.opacity=''; $('preview-icon').replaceChildren();
     renderFiles();
   }
   function previewHeader(file) {
@@ -1324,6 +1421,9 @@
       throw Error('当前后台需要更新，请重新打开 Codex 加载新版');
     }
     const parts=[]; let next=0, received=0, stopped=false;
+    // Blob snapshots bytes synchronously. All workers can reuse one buffer
+    // as long as decoding and the Blob constructor stay in the same JS turn.
+    const scratch=new Uint8Array(Math.min(chunkSize,size));
     const worker=async()=>{
       while(next*chunkSize<size && serial===previewSerial && !stopped) {
         const index=next++, offset=index*chunkSize;
@@ -1331,10 +1431,8 @@
         if(serial!==previewSerial || stopped) return;
         const chunk=response?.referenceChunk, length=Math.min(chunkSize,size-offset);
         if(!chunk || chunk.offset!==offset || chunk.totalBytes!==size || chunk.byteLength!==length || typeof chunk.data!=='string' || chunk.data.length>700000) throw Error('预览数据不完整，请重试');
-        const decoded=atob(chunk.data);
-        if(decoded.length!==length) throw Error('预览数据不完整，请重试');
-        const bytes=new Uint8Array(length);
-        for(let i=0;i<length;i++) bytes[i]=decoded.charCodeAt(i);
+        const bytes=decodeBytes(chunk.data,scratch);
+        if(bytes.byteLength!==length) throw Error('预览数据不完整，请重试');
         // Hand each chunk to browser-managed Blob storage immediately. Keep
         // Blob handles, not a whole-file array of live JS byte buffers.
         parts[index]=new Blob([bytes]); received+=length;
@@ -1393,6 +1491,7 @@
       };
       if(preview.kind==='text') {
         setStageKind('text'); $('preview-content').replaceChildren(node('pre','',preview.text)); setProgress(false);
+        $('preview-stage').scrollTop=0;
         activePreview.status='ready';
         const encoding=preview.encoding && preview.encoding!=='utf-8' ? ' · '+preview.encoding.toUpperCase() : '';
         $('preview-status').textContent=(preview.document?'文档文字':'文本')+encoding+(preview.truncated?' · 仅显示前 256 KB':'');
@@ -1418,10 +1517,12 @@
         } else if(isMedia) {
           media.controls=true; media.preload='auto'; media.playsInline=true;
           media.addEventListener('loadedmetadata',()=>{
+            if(serial!==previewSerial) return;
             if(preview.kind==='video' && media.videoWidth && media.videoHeight) $('preview-stage').style.setProperty('--ratio',media.videoWidth+' / '+media.videoHeight);
           });
           media.addEventListener('loadeddata',()=>{ $('preview-content').style.opacity=''; loaded(); });
           media.addEventListener('error',()=>{
+            if(serial!==previewSerial) return;
             const code=media.error?.code;
             event('media-error',{kind:preview.kind,code:code || null,message:media.error?.message || ''});
             failed(code===3 || code===4?'当前媒体编码无法解码，可用默认应用打开，或换用 H.264 MP4。':'媒体加载失败，请重试。');
@@ -1429,7 +1530,7 @@
           });
         } else {
           media.alt=nameOf(file);
-          media.addEventListener('load',()=>{ $('preview-content').style.opacity=''; loaded(); });
+          media.addEventListener('load',()=>{ if(serial===previewSerial) { $('preview-content').style.opacity=''; loaded(); } });
           media.addEventListener('error',()=>failed('无法加载预览，请重试。'));
         }
         setStageKind(preview.kind);
@@ -1457,7 +1558,7 @@
   $('previous-page').addEventListener('click',()=>turnPage(-1));
   $('next-page').addEventListener('click',()=>turnPage(1));
   $('preview-board').addEventListener('keydown',e=>{
-    if(e.target?.closest?.('button') && (e.key===' ' || e.key==='Enter')) return;
+    if(activePreview?.kind!=='pdf' || !activePreview.pageCount) return;
     if(e.key==='ArrowLeft' || e.key==='PageUp') { e.preventDefault(); turnPage(-1); }
     else if(e.key==='ArrowRight' || e.key==='PageDown') { e.preventDefault(); turnPage(1); }
   });
@@ -1467,7 +1568,8 @@
   function addFiles(files, {source, relink=null}) {
     const known=new Set(state.references.map(f=>f.path));
     const stamp=new Date().toISOString();
-    const entries=files.map(f=>({...f,category:relink?categoryOf(relink):(categoryFilter || ''),addedAt:f.addedAt || stamp}));
+    const uniqueFiles=new Map(files.map(f=>[f.path,f]));
+    const entries=[...uniqueFiles.values()].map(f=>({...f,category:relink?categoryOf(relink):(categoryFilter || ''),addedAt:f.addedAt || stamp}));
     if(relink) {
       const file=entries[0];
       commit({type:'replace',oldPath:relink.path,file});
@@ -1488,9 +1590,71 @@
   }
   function setBusy(busy) {
     $('choose').disabled=busy || !ready; $('empty-add').disabled=busy || !ready; $('refresh').disabled=busy || !ready; $('save').disabled=busy || !ready;
+    $('transfer-project').disabled=$('transfer-confirm').disabled=$('transfer-cancel').disabled=busy || !ready;
+    $('choose-project').disabled=$('auto-project').disabled=busy || !ready || !listLoaded || !scopeId;
+  }
+  function setProjectBusy(busy) {
+    picking=changingProject=busy;
+    if(busy) { ++contextSerial; closeMenu(); cancelMarquee(); }
+    for(const id of ['shelf-filters','category-editor','selection-area','preview-board','bulk-bar']) $(id).inert=busy;
+    setBusy(busy);
+  }
+  function closeTransfer() {
+    transferPlan=null;
+    $('transfer-box').hidden=true;
+    $('transfer-summary').textContent='';
+  }
+  async function transferProject(confirm=false) {
+    if(!ready || !listLoaded || !scopeId || !transferToken || picking || resolving || (confirm && !transferPlan)) return;
+    const args=confirm ? {...transferPlan,action:'confirm'} : {scopeId,token:transferToken,action:'inspect'};
+    setProjectBusy(true);
+    try {
+      if(!await flushList()) throw Error('请先保存当前项目的参考');
+      const {transfer}=await callTool('transfer_reference_project',args,30000);
+      if(!confirm) {
+        if(!transfer?.count) { setStatus('上个项目没有可迁移的参考'); return; }
+        transferPlan={scopeId,token:transferToken,sourceRevision:transfer.sourceRevision};
+        $('transfer-summary').textContent='从 '+transfer.source+'\n合并到 '+(project.root || project.name)+'\n共 '+transfer.count+' 项，可能含项目外路径。当前项目的其他聊天也可见。保留原列表，跳过重复和已移除的参考。';
+        $('transfer-box').hidden=false;
+      } else {
+        closeTransfer(); transferToken=null;
+        if(!await refresh()) { setStatus('迁移已完成，请刷新查看最新列表',{error:true}); return; }
+        setStatus('已合并 '+transfer.added+' 项，跳过 '+transfer.skipped+' 项');
+      }
+    } catch(error) {
+      closeTransfer();
+      if(error.code==='scope-changed') await refresh();
+      setStatus('迁移未确认完成，请刷新核对。'+errorText(error),{error:true});
+    } finally {
+      setProjectBusy(false); renderFiles();
+      if(transferPlan) $('transfer-cancel').focus();
+    }
+  }
+  async function chooseProject({automatic=false}={}) {
+    if(!ready || !listLoaded || !scopeId || picking || resolving) return;
+    setProjectBusy(true);
+    $('cancel-choose').hidden=automatic;
+    setStatus(automatic?'正在恢复自动识别…':'在系统窗口中选择项目目录…',{sticky:true});
+    try {
+      if(!await flushList()) throw Error('参考列表尚未保存，请保存后再选择项目');
+      const response=await callTool(automatic?'clear_reference_project':'choose_reference_project',{scopeId},automatic?12000:150000);
+      if(!automatic && response?.selection?.status==='cancelled') {
+        setStatus('已取消，当前项目保持不变'); return;
+      }
+      if(!automatic && response?.selection?.status!=='selected') throw Error(response?.selection?.message || '没有收到项目选择结果');
+      if(!await refresh()) throw Error('项目已更新，暂时无法刷新参考列表，请重试刷新');
+      setStatus(projectLookup==='manual'?'已加载所选项目；自动识别成功后会切换到当前聊天的项目':listScope==='project'?'已自动识别当前聊天的项目':'已恢复自动识别，可先按对话保存参考');
+      event(automatic?'project-auto-restored':'project-selected',{scopeId});
+    } catch(error) {
+      if(error.code==='scope-changed' || error.code==='project-resolved') await refresh();
+      setStatus('项目选择失败：'+errorText(error),{error:true}); event('project-selection-error',errorText(error));
+    } finally {
+      $('cancel-choose').hidden=true; $('cancel-choose').disabled=false; setProjectBusy(false); renderFiles();
+    }
   }
   async function choose({relink=null}={}) {
     if (!ready || picking || resolving) return;
+    if(listLoaded) ++contextSerial;
     picking=true; setBusy(true); $('cancel-choose').hidden=false; $('choose-label').textContent='选择中';
     setStatus(relink?'选择「'+nameOf(relink)+'」的新位置…':'在系统窗口中选择文件…',{sticky:true});
     try {
@@ -1499,7 +1663,7 @@
       if (!selection) throw Error('没有收到选择结果，请重新打开面板后再试');
       if (selection.status==='selected') {
         state.selections.push({time:new Date().toISOString(),...selection}); state.selections=state.selections.slice(-10);
-        const usable=selection.files.filter(f=>f.exists!==false);
+        const usable=selection.files.filter(f=>f.exists!==false && (f.isFile!==false || f.isPackage===true));
         if(!usable.length) throw Error('所选文件无法访问');
         addFiles(relink?usable.slice(0,1):usable,{source:'native-picker-selected',relink});
       } else if (selection.status==='cancelled') {
@@ -1580,6 +1744,7 @@
       setStatus(!ready?(window.parent===window?'源文件预览不能添加参考':'面板正在连接，请稍后重新拖入'):'请等当前添加完成后再拖入',{error:true});
       renderDiagnostics(); return;
     }
+    if(listLoaded) ++contextSerial;
     resolving=true; setBusy(true); setStatus('正在添加拖入的文件…',{sticky:true});
     try {
       const capture=await captured;
@@ -1601,6 +1766,16 @@
     }
   });
   $('choose').addEventListener('click',()=>choose()); $('refresh').addEventListener('click',refresh); $('save').addEventListener('click',saveDiagnostics);
+  $('choose-project').addEventListener('click',()=>chooseProject());
+  $('transfer-project').addEventListener('click',()=>transferProject());
+  $('transfer-confirm').addEventListener('click',()=>transferProject(true));
+  function cancelTransfer() {
+    if(picking) return;
+    closeTransfer(); renderFiles(); $('transfer-project').focus();
+  }
+  $('transfer-cancel').addEventListener('click',cancelTransfer);
+  $('transfer-box').addEventListener('keydown',e=>{ if(e.key==='Escape') { e.preventDefault(); e.stopPropagation(); cancelTransfer(); } });
+  $('auto-project').addEventListener('click',()=>chooseProject({automatic:true}));
   $('empty-retry').addEventListener('click',refresh);
   $('empty-add').addEventListener('click',()=>choose());
   $('cancel-choose').addEventListener('click',async()=>{
@@ -1617,7 +1792,7 @@
   // Re-read on return so moved files and other panels' edits show up.
   let focusTimer=null;
   window.addEventListener('focus',()=>{ clearTimeout(focusTimer); focusTimer=setTimeout(()=>{ if(ready && !picking && !resolving) refresh(); },250); });
-  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='hidden' && ready) refresh(); });
+  document.addEventListener('visibilitychange',()=>{ if(document.visibilityState!=='hidden' && ready && !picking && !resolving) refresh(); });
   let shelfTimer=null;
   function watchShelf() {
     clearTimeout(shelfTimer);

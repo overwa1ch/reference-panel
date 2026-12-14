@@ -75,13 +75,14 @@ function makeDocument() {
 }
 
 // ---- Fake host + server with per-thread revisioned lists.
-function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=false, scope='conversation', serverState=null, storage=new Map()}={}) {
+function boot({nativeDecode=false,failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=false, scope='conversation', serverState=null, storage=new Map()}={}) {
   const doc=makeDocument();
   const windowHandlers={};
   const server=serverState || {revision:list.length?3:0, references:structuredClone(list), saves:[], conflicts:0,scope,scopeId:'fixture-'+scope,project:null};
   const h={doc,server,captures:[],actions:[],previewRequests:[],releases:[],blobURLs:[],revokedURLs:[],hostReplies:[],deferredChunks:[],deferredPreviews:[],calls:[],thumbRequests:[],
     pickerStatus:'selected',pickerFiles:[{path:'/fixture/中文 视频.mp4',exists:true,isFile:true},{path:'/fixture/文档.txt',exists:true,isFile:true}],
-    dragAvailable:false,actionError:null,deferPreview:false,deferChunks:false,previewSize:6,previewChunkSize:4,lastBlob:null,failRead:failFirstRead,holdSave:null};
+    dragAvailable:false,actionError:null,deferPreview:false,deferChunks:false,previewSize:6,previewChunkSize:4,lastBlob:null,failRead:failFirstRead,holdSave:null,
+    projectPickerStatus:'selected',projectChoice:null,projectError:null,projectRequests:[],holdProject:null,holdRead:null,saveError:null};
   class TestURL extends URL {
     static createObjectURL(blob) { assert.ok(blob instanceof Blob); h.lastBlob=blob; const url='blob:fixture/'+h.blobURLs.length; h.blobURLs.push(url); return url; }
     static revokeObjectURL(url) { h.revokedURLs.push(url); }
@@ -103,11 +104,32 @@ function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=f
       if(name==='read_probe_context') {
         if(h.failRead) { h.failRead=false; result=error('fixture read failed','store'); }
         else result=ok({...(args.knownRevision===server.revision && args.scopeId===server.scopeId?{unchanged:true}:{references:structuredClone(server.references)}),listRevision:server.revision,listScope:server.scope,scopeId:server.scopeId,project:server.project,projectLookup:server.projectLookup});
+        if(server.transferToken) result._meta={transferToken:server.transferToken};
+      } else if(name==='transfer_reference_project') {
+        h.projectRequests.push({name,args:structuredClone(args)});
+        if(args.token!==server.transferToken || args.scopeId!==server.scopeId) result=error('项目已变更','scope-changed');
+        else if(args.action==='inspect') result=ok({transfer:{source:'/fixture/previous',count:1,sourceRevision:4}});
+        else {
+          assert.equal(args.sourceRevision,4); assert.equal(args.action,'confirm');
+          server.transferToken=null; server.references.push({path:'/fixture/previous/old.txt'}); server.revision++;
+          result=ok({transfer:{added:1,skipped:0}});
+        }
       } else if(name==='save_reference_list') {
-        if((server.scope==='project' || args.scopeId!=null) && args.scopeId!==server.scopeId) result=error('项目已变更','scope-changed');
+        if(h.saveError) result=error(h.saveError,'store');
+        else if((server.scope==='project' || args.scopeId!=null) && args.scopeId!==server.scopeId) result=error('项目已变更','scope-changed');
         else if(args.baseRevision!==server.revision) { server.conflicts++; result=ok({list:{status:'conflict',revision:server.revision,references:structuredClone(server.references)}}); }
         else { server.revision++; server.references=structuredClone(args.references); server.saves.push(structuredClone(args.references)); result=ok({list:{status:'saved',revision:server.revision,references:structuredClone(args.references)}}); }
       } else if(name==='save_probe_snapshot') { h.captures.push(structuredClone(args.snapshot)); result=ok({saved:true,eventId:'fixture-event'}); }
+      else if(name==='choose_reference_project' || name==='clear_reference_project') {
+        h.projectRequests.push({name,args:structuredClone(args)});
+        if(args.scopeId!==server.scopeId) result=error('项目已变更','scope-changed');
+        else if(h.projectError) result=error(h.projectError.message,h.projectError.code);
+        else if(name==='choose_reference_project' && h.projectPickerStatus==='cancelled') result=ok({selection:{status:'cancelled'}});
+        else {
+          Object.assign(server,structuredClone(name==='choose_reference_project'?h.projectChoice:{scope:'conversation',scopeId:'fallback',project:null,projectLookup:'failed',revision:0,references:[]}));
+          result=ok({selection:{status:'selected'},cleared:name==='clear_reference_project'});
+        }
+      }
       else if(name==='reference_file_action') { h.actions.push(structuredClone(args)); result=h.actionError?error(h.actionError):ok({fileAction:{status:'requested',action:args.action}}); }
       else if(name==='release_reference_preview') { h.releases.push(args.leaseId); result=ok({released:true}); }
       else if(name==='choose_reference_files') result=ok({pickerRecordSaved:true,eventId:'pick',selection:h.pickerStatus==='error'?{status:'error',message:'fixture picker error'}:{status:h.pickerStatus,source:'NSOpenPanel',files:h.pickerStatus==='selected'?structuredClone(h.pickerFiles):[],allPathsExist:true}});
@@ -139,14 +161,27 @@ function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=f
     const name=message.params?.name;
     if(h.deferPreview && name==='prepare_reference_preview') h.deferredPreviews.push({deliver:reply,result});
     else if(h.deferChunks && name==='read_reference_preview_chunk') h.deferredChunks.push(reply);
+    else if(h.holdThumb && name==='read_reference_thumbnails') h.holdThumb.push(reply);
     else if(h.holdSave && name==='save_reference_list') h.holdSave.push({id:message.id,reply});
+    else if(h.holdProject && name==='choose_reference_project') h.holdProject.push(reply);
+    else if(h.holdRead && name==='read_probe_context') h.holdRead.push(reply);
     else queueMicrotask(reply);
   }};
   const timers=(fn,ms)=>{ if(ms===3000) h.pollShelf=fn; const t=setTimeout(fn,ms); t.unref?.(); return t; };
   const frames=new Map(); let frameId=0;
   h.frame=()=>{ const next=[...frames.values()]; frames.clear(); next.forEach(fn=>fn()); };
   h.window=window; h.frames=frames; h.storage=storage;
-  const context={window,document:doc,localStorage:{getItem:k=>storage.get(k) ?? null,setItem:(k,v)=>storage.set(k,String(v))},requestAnimationFrame:fn=>{frames.set(++frameId,fn);return frameId;},cancelAnimationFrame:id=>frames.delete(id),crypto:{randomUUID},navigator:{clipboard:{async writeText(text){ h.copied=text; }}},URL:TestURL,Blob,Uint8Array,atob,Date,Map,Set,
+  class Bytes extends Uint8Array {}
+  h.nativeDecodes=0; h.decodeBuffers=new Set();
+  Object.defineProperty(Bytes.prototype,'setFromBase64',{value:nativeDecode?function(text) {
+    const decoded=Buffer.from(text,'base64');
+    this.set(decoded); h.decodeBuffers.add(this); h.nativeDecodes++;
+    return {read:text.length,written:decoded.length};
+  }:undefined});
+  Object.defineProperty(Bytes,'fromBase64',{value:nativeDecode?text=>{
+    h.nativeDecodes++; return new Bytes(Buffer.from(text,'base64'));
+  }:undefined});
+  const context={window,document:doc,localStorage:{getItem:k=>storage.get(k) ?? null,setItem:(k,v)=>storage.set(k,String(v))},requestAnimationFrame:fn=>{frames.set(++frameId,fn);return frameId;},cancelAnimationFrame:id=>frames.delete(id),crypto:{randomUUID},navigator:{clipboard:{async writeText(text){ h.copied=text; }}},URL:TestURL,Blob,Uint8Array:Bytes,atob,Date,Map,Set,
     setTimeout:timers,clearTimeout,console,Promise,Error,JSON,Math,Number,Object,Array,String,Boolean,structuredClone,queueMicrotask};
   vm.runInNewContext(script, context);
   h.$=id=>doc.getElementById(id);
@@ -312,13 +347,20 @@ function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=f
   assert.equal(currentVideo.paused,true);
   assert.equal(h.$('preview-content').children[0].tagName,'pre');
   assert.equal(h.$('preview-content').children[0].textContent,'<script>plain text</script>');
+  await h.$('expand-preview').click();
+  assert.equal(h.doc.body.classList.contains('expanded'),true);
+  assert.equal(h.doc.activeElement,h.$('preview-stage'),'expanded text is ready for keyboard scrolling');
+  await h.$('preview-board').dispatch('keydown',{key:'PageDown',preventDefault(){assert.fail('text owns Page Down');}});
+  await h.$('expand-preview').click();
 
   // HTML uses an isolated page, keeps the whole chunk transport, and cleans up on close.
   const previousHarness=h;
   const article={path:'/fixture/article.html',name:'article.html',size:3000000,exists:true,isFile:true};
-  h=boot({list:[article]}); await settle();
+  h=boot({nativeDecode:true,list:[article]}); await settle();
   await h.row('article.html').children[0].click(); await settle();
   const frame=h.$('preview-content').children[0];
+  assert.equal(h.nativeDecodes,2);
+  assert.equal(h.decodeBuffers.size,1,'concurrent chunks reuse one buffer without changing earlier bytes');
   assert.equal(frame.tagName,'iframe');
   assert.equal(frame.getAttribute('sandbox'),'','HTML never receives scripts, same-origin or host access');
   assert.equal(frame.getAttribute('referrerpolicy'),'no-referrer');
@@ -451,10 +493,33 @@ function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=f
 
   // ---- Hosts without a conversation id share one list; the panel says so.
   h=boot({scope:'shared'}); await settle();
+  assert.equal(h.$('choose-project').hidden,true,'no directory picker without a chat identity');
   assert.match(h.$('empty-text').textContent,/所有对话共用这份列表/);
   assert.equal(h.$('file-count').title,'所有对话共用这份列表');
   h=boot(); await settle();
   assert.match(h.$('empty-text').textContent,/列表跟随当前对话/);
+
+  // An obsolete thumbnail must not replace a newer request for the same path.
+  const changed=boot({list:[clip],scope:'project',thumbnails:true});
+  changed.holdThumb=[];
+  await settle();
+  assert.equal(changed.holdThumb.length,1);
+  changed.server.references[0].lastModified++;
+  await changed.$('refresh').click(); await settle();
+  changed.holdThumb[0](); await settle();
+  assert.equal(changed.holdThumb.length,2,'the new file still needs its own thumbnail');
+  assert.equal(changed.blobURLs.length,0,'discard delayed stale thumbnail bytes');
+  changed.holdThumb[1](); await settle();
+  assert.equal(changed.blobURLs.length,1);
+
+  const stale=boot({list:[clip],scope:'project'}); await settle();
+  stale.holdRead=[];
+  const slow=stale.$('refresh').click(); await settle();
+  const releaseRead=stale.holdRead[0]; stale.holdRead=null;
+  Object.assign(stale.server,{scopeId:'other-scope',references:[],revision:0});
+  await stale.$('refresh').click(); await settle();
+  releaseRead(); await slow; await settle();
+  assert.equal(stale.rows().length,0);
 
   const shared={revision:0,references:[],saves:[],conflicts:0,scope:'project',scopeId:'project-A',project:{name:'共享项目',root:'/fixture/project-A'}};
   const panelA=boot({serverState:shared}), panelB=boot({serverState:shared}); await settle();
@@ -465,22 +530,130 @@ function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=f
   assert.equal(panelB.rows().length,2,'another conversation sees additions when its project shelf refreshes');
   await panelB.pollShelf(); await settle();
   assert.equal(panelB.rows().length,2,'unchanged revision polling keeps the visible shelf');
+  await panelA.rows()[0].children[0].click(); await settle();
+  const remoteMedia=panelA.$('preview-content').children[0];
+  assert.equal(remoteMedia.tagName,'video');
+  await panelA.rows()[0].children[1].click({clientX:1,clientY:1});
   await panelB.rows()[0].children[1].click({clientX:1,clientY:1});
   await panelB.$('file-menu').querySelectorAll('button').find(b=>b.textContent==='移除参考').click(); await settle();
   await panelA.pollShelf(); await settle();
   assert.equal(panelA.rows().length,1,'removals are shared too');
+  assert.equal(panelA.$('preview-board').hidden,true,'removal from another chat closes its preview');
+  assert.equal(remoteMedia.paused,true,'removed media cannot continue playing');
+  assert.equal(panelA.$('file-menu').hidden,true,'no stale file actions remain');
   shared.scopeId='project-B';shared.project={name:'另一项目',root:'/fixture/project-B'};shared.revision=0;shared.references=[];
   await panelA.$('refresh').click(); await settle();
   assert.equal(panelA.rows().length,0,'a project switch accepts its own revision and never keeps old rows');
   assert.match(panelA.$('scope-label').textContent,/另一项目/);
 
+  assert.equal(panelA.$('transfer-project').hidden,true);
+  shared.transferToken='token-a';
+  await panelA.pollShelf(); await settle();
+  assert.equal(panelA.$('transfer-project').hidden,false,'unchanged list still notices an offer');
+  await panelA.$('transfer-project').click(); await settle();
+  assert.match(panelA.$('transfer-summary').textContent,/previous/);
+  assert.equal(panelA.$('transfer-box').hidden,false);
+  assert.equal(panelA.rows().length,0,'inspect must not import any path');
+  await panelA.$('transfer-cancel').click(); await settle();
+  assert.equal(panelA.$('transfer-box').hidden,true);
+  assert.equal(panelA.projectRequests.length,1,'cancel does not confirm');
+  await panelA.$('transfer-project').click(); await settle();
+  shared.transferToken='token-b';
+  await panelA.pollShelf(); await settle();
+  assert.equal(panelA.$('transfer-box').hidden,true,'a new offer invalidates confirmation');
+  await panelA.$('transfer-project').click(); await settle();
+  await panelA.$('transfer-confirm').click(); await settle();
+  assert.equal(panelA.rows().length,1);
+  assert.equal(panelA.$('transfer-project').hidden,true);
+  assert.match(panelA.$('picker-status').textContent,/已合并 1 项/);
+
   const failedScope={revision:0,references:[],saves:[],conflicts:0,scope:'conversation',scopeId:'fallback',project:null,projectLookup:'failed'};
   const fallback=boot({serverState:failedScope}); await settle();
   assert.equal(fallback.$('scope-label').hidden,false);
-  assert.match(fallback.$('scope-label').textContent,/项目识别失败/);
+  assert.match(fallback.$('scope-label').textContent,/尚未识别项目/);
+  assert.equal(fallback.$('choose-project').hidden,false,'an unstarted chat offers project selection');
   failedScope.scope='project';failedScope.scopeId='resolved';failedScope.project={name:'已恢复项目',root:'/fixture/recovered'};failedScope.projectLookup='resolved';
   await fallback.pollShelf(); await settle();
   assert.match(fallback.$('scope-label').textContent,/已恢复项目 · 项目共享/);
+  assert.equal(fallback.$('choose-project').hidden,true,'automatic recognition remains in control once available');
+
+  // ---- Manual fallback before first message, cancellation and automatic handoff.
+  const draftState=()=>({revision:0,references:[],saves:[],conflicts:0,scope:'conversation',scopeId:'fallback',project:null,projectLookup:'failed'});
+  const manualChoice={scope:'project',scopeId:'manual-A',project:{name:'手动项目',root:'/fixture/manual-A',source:'manual-selection'},projectLookup:'manual',revision:1,references:[{path:'/fixture/manual-A/original.txt',name:'原有参考.txt'}]};
+  const draft=boot({serverState:draftState()}); await settle();
+  draft.projectChoice=manualChoice;
+  draft.holdRead=[]; const staleRead=draft.pollShelf(); await settle();
+  const oldRead=draft.holdRead.shift(); draft.holdRead=null;
+  await draft.$('choose-project').click(); await settle();
+  oldRead(); await staleRead; await settle();
+  assert.match(draft.$('scope-label').textContent,/手动项目 · 手动选择/);
+  assert.equal(draft.rows().length,1,'choosing a project loads its existing shelf');
+  assert.equal(draft.row('original').dataset.path,manualChoice.references[0].path);
+  assert.equal(draft.server.saves.length,0,'selection does not copy or overwrite reference lists');
+  assert.equal(draft.projectRequests[0].args.scopeId,'fallback','selection is bound to the scope shown to the user');
+  assert.equal(draft.$('auto-project').hidden,false);
+  draft.projectPickerStatus='cancelled';
+  await draft.$('choose-project').click(); await settle();
+  assert.equal(draft.server.scopeId,'manual-A');
+  assert.match(draft.$('picker-status').textContent,/已取消/);
+  Object.assign(draft.server,{projectLookup:'resolved',project:{...manualChoice.project,source:'codex-thread'}});
+  await draft.pollShelf(); await settle();
+  assert.match(draft.$('scope-label').textContent,/手动项目 · 项目共享/);
+  assert.equal(draft.$('auto-project').hidden,true,'same-directory recognition updates the source even with unchanged list revision');
+  assert.equal(draft.rows().length,1);
+  Object.assign(draft.server,{scopeId:'auto-B',revision:0,references:[{path:'/fixture/auto-B/other.txt'}],project:{name:'聊天项目',root:'/fixture/auto-B'},projectLookup:'resolved'});
+  await draft.pollShelf(); await settle();
+  assert.equal(draft.rows().length,1);
+  assert.equal(draft.row('original'),undefined,'automatic handoff clears the manual shelf from this view');
+  assert.ok(draft.row('other'));
+  assert.equal(draft.server.saves.length,0,'automatic handoff does not merge manual references');
+
+  const resetDraft=boot({serverState:draftState()}); await settle();
+  resetDraft.projectChoice=manualChoice; resetDraft.holdProject=[];
+  const choosingProject=resetDraft.$('choose-project').click(); await settle();
+  assert.equal(resetDraft.$('choose-project').disabled,true);
+  assert.equal(resetDraft.$('choose').disabled,true);
+  assert.equal(resetDraft.$('selection-area').inert,true,'shelf edits are paused during project changes');
+  assert.equal(resetDraft.$('cancel-choose').hidden,false);
+  await resetDraft.$('cancel-choose').click(); await settle();
+  assert.ok(resetDraft.calls.includes('cancel_reference_selection'),'project picker shares native cancellation');
+  resetDraft.holdProject.shift()(); resetDraft.holdProject=null; await choosingProject; await settle();
+  assert.equal(resetDraft.$('selection-area').inert,false);
+  await resetDraft.$('auto-project').click(); await settle();
+  assert.equal(resetDraft.server.scopeId,'fallback');
+  assert.equal(resetDraft.rows().length,0);
+  assert.equal(resetDraft.$('auto-project').hidden,true);
+
+  const scopeRace=boot({serverState:draftState()}); await settle();
+  scopeRace.projectError={message:'聊天项目已自动识别',code:'project-resolved'};
+  await scopeRace.$('choose-project').click(); await settle();
+  assert.match(scopeRace.$('picker-status').textContent,/聊天项目已自动识别/);
+  assert.equal(scopeRace.$('choose-project').disabled,false,'selection failures leave the entry usable');
+
+  const unsavedDraft=boot({serverState:draftState()}); await settle();
+  unsavedDraft.projectChoice=manualChoice; unsavedDraft.saveError='fixture disk unavailable';
+  await unsavedDraft.$('choose').click(); await settle();
+  await unsavedDraft.$('choose-project').click(); await settle();
+  assert.equal(unsavedDraft.projectRequests.length,0,'failed saves prevent opening the project picker');
+  assert.equal(unsavedDraft.server.scopeId,'fallback');
+  assert.match(unsavedDraft.$('picker-status').textContent,/保存/);
+  unsavedDraft.saveError=null;
+  await unsavedDraft.$('choose-project').click(); await settle();
+  assert.equal(unsavedDraft.server.saves.length,1,'pending edits reach the old shelf before project selection');
+  assert.equal(unsavedDraft.projectRequests.length,1);
+  assert.equal(unsavedDraft.server.scopeId,'manual-A');
+
+  const recovery=boot({serverState:draftState()}); await settle();
+  recovery.saveError='fixture disk unavailable';
+  await recovery.$('choose').click(); await settle();
+  Object.assign(recovery.server,structuredClone(manualChoice));
+  await recovery.pollShelf(); await settle();
+  assert.equal(recovery.$('choose').disabled,true,'pause writes on a changed scope');
+  assert.equal(recovery.server.saves.length,0);
+  Object.assign(recovery.server,draftState()); recovery.saveError=null;
+  await recovery.$('status-action').click(); await settle();
+  assert.equal(recovery.server.references.length,2,'retry saves pending edits only on the original shelf');
+  assert.equal(recovery.$('choose').disabled,false);
 
   // ---- Categories persist, filter selection safely, and merge across panels.
   const grouped=[
@@ -693,18 +866,21 @@ function boot({failFirstRead=false, list=[], theme={theme:'light'}, thumbnails=f
   // panel can no longer apply.
   const switched=boot({list:[{path:'/fixture/切换.mp4',name:'切换.mp4',size:100,exists:true,isFile:true}],scope:'project'});
   await settle();
-  switched.holdSave=[];
+  switched.holdSave=[]; switched.saveError='fixture disk unavailable';
   await switched.row('切换').children[1].click({clientX:100,clientY:100}); await settle();
   const switchMenu=[...switched.$('file-menu').querySelectorAll('button')].find(b=>b.textContent==='移除参考');
   await switchMenu.click(); await settle();
   assert.ok(switched.holdSave.length,'the save is still in flight');
   switched.server.scopeId='project-other';
   switched.server.project={name:'另一项目',root:'/fixture/project-other'};
-  await switched.pollShelf(); await settle();
+  const switchPending=switched.pollShelf(); await settle();
+  switched.holdSave.shift().reply();
+  await switchPending; await settle();
   assert.match(switched.$('picker-status').textContent,/项目已切换/,'the switch is reported');
   // The panel is no longer ready to apply edits; it must not offer an undo
   // that would silently do nothing.
-  assert.equal(switched.$('status-action').hidden,true,'no undo is offered while the panel is not ready');
+  assert.equal(switched.$('status-action').hidden,false);
+  assert.equal(switched.$('status-action').textContent,'重试','only retry is offered, never undo on the wrong shelf');
 
-  console.log('PASS synthetic UI: list scope, categories/search/bulk/conflict/reopen, compact tree/collapse/keyboard, rubber-band/add/cancel/scroll, thumbnails/grid, theme tokens, restore/conflict merge, drag/add, picker, PDF paging, menu keyboard, focus survival, video/text, stale responses, large assembly/cancel, remove/undo, multi-select, host requests, missing/relink, stale preview/cleared dimming/announced selection/honest undo');
+  console.log('PASS synthetic UI: explicit transfer/cancel, stale thumbnail and scope replies, list scope, categories/search/bulk/conflict/reopen, compact tree/collapse/keyboard, rubber-band/add/cancel/scroll, thumbnails/grid, theme tokens, restore/conflict merge, drag/add, picker, PDF paging, menu keyboard, focus survival, video/text, stale responses, large assembly/cancel, remove/undo, multi-select, host requests, missing/relink, stale preview/cleared dimming/announced selection/honest undo');
 })().catch(e=>{console.error(e);process.exitCode=1;});

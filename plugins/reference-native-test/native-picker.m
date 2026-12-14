@@ -56,11 +56,19 @@ static void emit(NSDictionary *value) {
                @"paths": stable ? paths : @[]});
         return;
     }
-    if (![command isEqualToString:@"select"]) return;
+    BOOL project = [command isEqualToString:@"select-project"];
+    if (!project && ![command isEqualToString:@"select"]) return;
     if (self.selecting) {
         emit(@{@"status": @"error", @"message": @"文件选择器已打开"});
         return;
     }
+    // This panel is reused; restore every option when changing selection kind.
+    self.panel.title = project ? @"选择项目" : @"添加参考";
+    self.panel.message = project ? @"选择项目所在的文件夹" : @"选择参考文件，支持多选";
+    self.panel.prompt = project ? @"选择项目" : @"添加";
+    self.panel.canChooseFiles = !project;
+    self.panel.canChooseDirectories = project;
+    self.panel.allowsMultipleSelection = !project;
     self.selecting = YES;
     [NSApp unhide:nil];
     [NSApp activateIgnoringOtherApps:YES];

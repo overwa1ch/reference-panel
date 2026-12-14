@@ -111,6 +111,7 @@ class ActionsTests(unittest.TestCase):
                 probe.FILE_ACTIONS.perform("preview", "/does-not-exist/reference-fixture.mov")
         launch.assert_not_called()
 
+    @patch.dict("os.environ", REFERENCE_PROJECT_ROOT="")
     def test_restore_latest_chat_list_and_respect_removal(self):
         # 0.4.x lists inside the diagnostic log remain readable until first save.
         with tempfile.TemporaryDirectory() as temp, patch.object(probe, "LOG", Path(temp)/"records.jsonl"), \

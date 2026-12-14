@@ -21,6 +21,13 @@ spec.loader.exec_module(probe)
 preview = probe.sys.modules["preview"]
 
 
+def setUpModule():
+    # A host may set a fixed root even when running tests from a terminal.
+    environment = patch.dict(os.environ, REFERENCE_PROJECT_ROOT="")
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+
+
 class StoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -42,6 +49,57 @@ class StoreTests(unittest.TestCase):
     def read(self, thread="A"):
         content = self.call("read_probe_context", thread=thread)["structuredContent"]
         return content["listRevision"], content["references"]
+
+    def test_invalid_replacement_never_erases_the_last_good_list(self):
+        self.save([{"path": str(self.file)}], 0)
+        original = probe.STORE.path("A").read_bytes()
+        for bad in (None, [], {}, {"path": "relative.txt"}, {"path": "/bad\x00file"}):
+            with self.subTest(bad=bad):
+                response = self.call("save_reference_list", {"references": [bad], "baseRevision": 1})
+                self.assertEqual(response["structuredContent"]["error"]["code"], "invalid-reference")
+                self.assertEqual(probe.STORE.path("A").read_bytes(), original)
+
+    def test_invalid_persisted_state_cannot_be_silently_replaced(self):
+        self.save([], 0)
+        target = probe.STORE.path("A")
+        for revision, entries in [(True, []), (-1, []), (1, [None]), (1, [{"path": "bad"}])]:
+            raw = json.dumps({"revision": revision, "references": entries})
+            target.write_text(raw)
+            result = self.call("save_reference_list", {"references": [], "baseRevision": 1})
+            self.assertEqual(result["structuredContent"]["error"]["code"], "store")
+            self.assertEqual(target.read_text(), raw)
+
+    def test_legacy_log_skips_malformed_rows_and_preserves_old_entries(self):
+        probe.append_record(probe.LOG, {"toolContext": {"requestMeta": {"threadId": "A"}},
+                                        "panel": {"references": [{"path": str(self.file)}]}})
+        with probe.LOG.open("ab") as out:
+            out.write((b'{"padding":"' + b"x" * 16384 + b'"}\n') * 1024)
+            out.write(b'[]\n{"toolContext":null}\n{"panel":null}\n{"toolContext":{"requestMeta":[]}}\n')
+        self.assertEqual(probe.legacy_references("A")[0]["path"], str(self.file))
+        self.assertEqual(probe.legacy_lists(probe.LOG)["A"][0]["path"], str(self.file))
+        with patch.object(Path, "open", side_effect=AssertionError("unchanged log scanned again")):
+            self.assertEqual(probe.legacy_references("B"), [])
+        probe.append_record(probe.LOG, {"toolContext": {"requestMeta": {"threadId": "A"}},
+                                        "panel": {"references": []}})
+        self.assertEqual(probe.legacy_references("A"), [])
+
+    def test_modern_diagnostics_cannot_seed_missing_lists(self):
+        self.call("save_probe_snapshot", {"snapshot": {"schema": 3, "references": [{"path": str(self.file)}]}})
+        self.assertEqual(probe.STORE.load("A"), (0, []))
+        self.assertEqual(probe.legacy_lists(probe.LOG), {})
+
+    def test_file_action_requires_current_list_membership(self):
+        self.save([{"path": str(self.file)}], 0)
+        with patch.object(probe.FILE_ACTIONS, "perform") as perform:
+            for action in ("open", "reveal", "preview"):
+                response = self.call("reference_file_action", {"path": str(self.file), "action": action}, "B")
+                self.assertEqual(response["structuredContent"]["error"]["code"], "not-listed")
+            perform.assert_not_called()
+
+    def test_save_preserves_categories_when_older_panels_omit_them(self):
+        self.save([{"path": str(self.file), "category": "资料"}], 0)
+        self.save([{"path": str(self.file)}], 1)
+        self.assertEqual(probe.STORE.load("A")[1][0]["category"], "资料")
 
     def test_lists_survive_any_amount_of_other_activity(self):
         self.assertEqual(self.save([{"path": str(self.file)}], 0)["status"], "saved")
@@ -163,6 +221,7 @@ class PortabilityTests(unittest.TestCase):
             self.assertNotIn("isError", picked)
             self.assertEqual(picked["structuredContent"]["selection"]["files"][0]["path"], str(self.file))
             self.assertFalse(picked["structuredContent"]["pickerRecordSaved"])
+            probe.STORE.save("T", picked["structuredContent"]["selection"]["files"], 0)
             with patch.object(probe.subprocess, "run", return_value=probe.subprocess.CompletedProcess([], 0, "", "")):
                 action = self.call("reference_file_action", {"action": "reveal", "path": str(self.file)}, {"threadId": "T"})
             self.assertEqual(action["structuredContent"]["fileAction"]["status"], "requested")
@@ -265,6 +324,14 @@ class ProjectSharingTests(unittest.TestCase):
         self.assertTrue(result['unchanged'])
         self.assertNotIn('references', result)
 
+    def test_project_refresh_reads_destination_once(self):
+        current = self.read()
+        self.save([{"path": str(self.file)}], current)
+        owner = probe.PROJECTS.resolve({"projectRoot": str(self.root)})["owner"]
+        with patch.object(probe.STORE, "document", wraps=probe.STORE.document) as read:
+            self.assertEqual(len(self.read()["references"]), 1)
+            self.assertEqual(sum(c.args == (owner,) for c in read.call_args_list), 1)
+
     def test_old_lists_merge_once_and_do_not_resurrect_removed_references(self):
         other = self.folder / 'other.txt'
         other.write_text('other')
@@ -295,14 +362,72 @@ class ProjectSharingTests(unittest.TestCase):
         with patch.dict(os.environ, {'REFERENCE_PROJECT_ROOT': str(self.root)}):
             self.assertEqual(resolver.resolve({})['scopeId'], self.read()['scopeId'])
 
-    def test_moving_a_chat_carries_current_project_not_stale_legacy_list(self):
+    def prepare_transfer(self, target, thread='A'):
+        response = self.call('read_probe_context', thread=thread, root=target)
+        args = {'scopeId': response['structuredContent']['scopeId'],
+                'token': response['_meta']['transferToken'], 'action': 'inspect'}
+        plan = self.call('transfer_reference_project', args, thread, target)['structuredContent']['transfer']
+        return {**args, 'action': 'confirm', 'sourceRevision': plan['sourceRevision']}
+
+    def transfer(self, target, thread='A'):
+        args = self.prepare_transfer(target, thread)
+        result = self.call('transfer_reference_project', args, thread, target)
+        self.assertNotIn('isError', result)
+        return self.read(thread, target)
+
+    def test_switch_keeps_shelves_separate_and_offers_only_this_chat_a_transfer(self):
         probe.STORE.save('A', [{'path': str(self.file)}], 0)
         first = self.read()
-        self.save([{'path': str(self.folder / 'current.txt'), 'category': 'Current'}], first)
-        moved = self.read(root=self.folder / 'Project B')
+        self.save([{'path': '/external/current.txt', 'category': 'Current'}], first)
+        target = self.folder / 'Project B'
+        src = probe.STORE.path('project:path:' + str(self.root.resolve()))
+        original = src.read_bytes()
+        with patch.object(probe.STORE, 'relocated_reference', side_effect=AssertionError('must not inspect files')):
+            response = self.call('read_probe_context', root=target)
+        self.assertEqual(response['structuredContent']['references'], [])
+        self.assertNotIn('transferToken', response['structuredContent'])
+        self.assertNotIn(str(self.root), json.dumps(response['structuredContent']))
+        self.assertNotIn('transferToken', self.call('read_probe_context', thread='B', root=target).get('_meta', {}))
+        self.assertEqual(self.read('B', target)['references'], [])
+        self.assertFalse((probe.LIST_DIR / (response['structuredContent']['scopeId'] + '.json')).exists())
+        with patch.object(probe, 'STORE', probe.ReferenceStore()):
+            moved = self.transfer(target)
         self.assertEqual([(item['path'], item['category']) for item in moved['references']],
-                         [(str(self.folder / 'current.txt'), 'Current')])
-        self.assertEqual(len(self.read('B')['references']), 1)
+                         [('/external/current.txt', 'Current')])
+        self.assertEqual(src.read_bytes(), original)
+        self.assertEqual(self.read('B', target)['references'], moved['references'])
+
+    def test_stale_or_cross_chat_confirmations_cannot_import_paths(self):
+        self.save([{'path': str(self.file)}], self.read())
+        target = self.folder / 'Project B'
+        args = self.prepare_transfer(target)
+        for changed, thread in [({'token': 'wrong'}, 'A'), ({}, 'D'), ({'sourceRevision': True}, 'A'),
+                                ({'scopeId': 'old'}, 'A'), ({'action': 'unknown'}, 'A')]:
+            self.assertTrue(self.call('transfer_reference_project', {**args, **changed}, thread, target)['isError'])
+        self.save([{'path': '/external/new'}], self.read('C'), 'C')
+        self.assertTrue(self.call('transfer_reference_project', args, root=target)['isError'])
+        self.assertEqual(self.read(root=target)['references'], [])
+        newer = self.prepare_transfer(target)
+        self.read(root=self.folder / 'Third')
+        self.read(root=target)
+        self.assertTrue(self.call('transfer_reference_project', newer, root=target)['isError'])
+        self.assertEqual(self.read(root=target)['references'], [])
+
+    def test_late_legacy_updates_stay_with_original_project_after_switch(self):
+        self.read()
+        target = self.folder / 'Project B'
+        self.read(root=target)
+        probe.STORE.save('A', [{'path': str(self.file)}], 0)
+        self.assertEqual(self.read(root=target)['references'], [])
+        self.assertEqual(self.read()['references'][0]['path'], str(self.file))
+
+    def test_damaged_previous_list_does_not_block_switch(self):
+        self.save([{'path': str(self.file)}], self.read())
+        source = probe.STORE.path('project:path:' + str(self.root.resolve()))
+        source.write_text('{broken')
+        target = self.folder / 'Project B'
+        self.assertEqual(self.read(root=target)['references'], [])
+        self.assertEqual(source.read_text(), '{broken')
 
     def test_move_merges_existing_destination_and_survives_restart(self):
         target = self.folder / 'Project B'
@@ -313,7 +438,8 @@ class ProjectSharingTests(unittest.TestCase):
         source_path = probe.LIST_DIR / (initial['scopeId'] + '.json')
         original = source_path.read_bytes()
         with patch.object(probe, 'STORE', probe.ReferenceStore()), patch.object(probe, 'PROJECTS', probe.ProjectScopes()):
-            moved = self.read(root=target)
+            self.assertEqual(len(self.read(root=target)['references']), 2)
+            moved = self.transfer(target)
             self.assertEqual(len(moved['references']), 3)
             self.assertEqual(moved['references'][0]['category'], 'Destination')
             self.assertEqual(moved['references'][2]['category'], 'Video')
@@ -324,7 +450,7 @@ class ProjectSharingTests(unittest.TestCase):
         self.save([{'path': str(self.file), 'category': 'Source'}], self.read())
         target = self.folder / 'Project B'
         self.save([{'path': str(self.file.resolve()), 'category': 'Kept'}], self.read('B', target), 'B', target)
-        moved = self.read(root=target)['references']
+        moved = self.transfer(target)['references']
         self.assertEqual(len(moved), 1)
         self.assertEqual(moved[0]['category'], 'Kept')
 
@@ -333,23 +459,23 @@ class ProjectSharingTests(unittest.TestCase):
         self.save([{'path': str(self.file)}], self.read())
         # A second chat knows the source project and may move later.
         self.read('B')
-        moved = self.read(root=target)
+        moved = self.transfer(target)
         self.save([], moved, root=target)
         self.read()  # return to the original project
-        self.assertEqual(self.read(root=target)['references'], [])
+        self.assertEqual(self.transfer(target)['references'], [])
         with patch.object(probe, 'STORE', probe.ReferenceStore()):
-            self.assertEqual(self.read('B', target)['references'], [])
+            self.assertEqual(self.transfer(target, 'B')['references'], [])
         # An explicit re-add still works.
         self.save([{'path': str(self.file)}], self.read(root=target), root=target)
         self.assertEqual(len(self.read(root=target)['references']), 1)
 
-    def test_move_carries_removal_protection_against_later_legacy_imports(self):
+    def test_switch_does_not_copy_removal_history_to_another_project(self):
         self.save([{'path': str(self.file)}], self.read())
         self.save([], self.read())
         target = self.folder / 'Project B'
         self.assertEqual(self.read(root=target)['references'], [])
         probe.STORE.save('Legacy', [{'path': str(self.file)}], 0)
-        self.assertEqual(self.read('Legacy', target)['references'], [])
+        self.assertEqual(self.read('Legacy', target)['references'][0]['path'], str(self.file))
 
     def test_actual_directory_move_relinks_only_exact_relative_files(self):
         video = self.root / 'clips/clip.mp4'
@@ -359,7 +485,8 @@ class ProjectSharingTests(unittest.TestCase):
         self.save(references, self.read())
         target = self.folder / 'Renamed project'
         self.root.rename(target)
-        moved = self.read(root=target)['references']
+        self.assertEqual(self.read(root=target)['references'], [])
+        moved = self.transfer(target)['references']
         self.assertEqual(moved[0]['path'], str(target.resolve() / 'clips/clip.mp4'))
         self.assertTrue(moved[0]['exists'])
         self.assertEqual(moved[0]['category'], 'Footage')
@@ -373,7 +500,8 @@ class ProjectSharingTests(unittest.TestCase):
         (target / 'link.mp4').symlink_to(self.file)
         refs = [{'path': str(self.root / name), 'size': 5} for name in ('changed.mp4', 'link.mp4', 'missing.mp4')]
         self.save(refs, self.read())
-        moved = self.read(root=target)['references']
+        self.assertEqual(self.read(root=target)['references'], [])
+        moved = self.transfer(target)['references']
         self.assertEqual([item['path'] for item in moved], [item['path'] for item in refs])
         self.assertTrue(all(item['exists'] is False for item in moved))
 
@@ -386,22 +514,24 @@ class ProjectSharingTests(unittest.TestCase):
         dest = self.read('B', target)
         self.save([{'path': str(new_file)}], dest, 'B', target)
         self.save([], self.read('B', target), 'B', target)
-        self.assertEqual(self.read(root=target)['references'], [])
+        self.assertEqual(self.transfer(target)['references'], [])
 
     def test_overflow_preserves_both_lists_and_can_retry(self):
         target = self.folder / 'Project B'
         self.save([{'path': str(self.file)}], self.read())
         self.save([{'path': '/external/other.txt'}], self.read('B', target), 'B', target)
+        args = self.prepare_transfer(target)
         original = {p: p.read_bytes() for p in probe.LIST_DIR.rglob('*.json')}
         with patch.object(probe, 'MAX_REFERENCES', 1):
-            failed = self.call('read_probe_context', root=target)
+            failed = self.call('transfer_reference_project', args, root=target)
         self.assertEqual(failed['structuredContent']['error']['code'], 'too-many')
         self.assertTrue(all(p.read_bytes() == data for p, data in original.items()))
-        self.assertEqual(len(self.read(root=target)['references']), 2)
+        self.assertEqual(len(self.transfer(target)['references']), 2)
 
     def test_crash_after_merge_before_checkpoint_retries_without_duplicates(self):
         self.save([{'path': str(self.file), 'category': 'Video'}], self.read())
         target = self.folder / 'Project B'
+        args = self.prepare_transfer(target)
         atomic = probe.STORE.atomic_json
         def interrupted(path, payload):
             if path.parent.name == 'thread-projects':
@@ -409,9 +539,9 @@ class ProjectSharingTests(unittest.TestCase):
             return atomic(path, payload)
         with patch.object(probe.STORE, 'atomic_json', side_effect=interrupted):
             with self.assertRaisesRegex(OSError, 'simulated crash'):
-                self.read(root=target)
+                self.call('transfer_reference_project', args, root=target)
         with patch.object(probe, 'STORE', probe.ReferenceStore()):
-            moved = self.read(root=target)
+            moved = self.transfer(target)
         self.assertEqual(len(moved['references']), 1)
         self.assertEqual(moved['listRevision'], 1)
         self.assertEqual(moved['references'][0]['category'], 'Video')
@@ -425,8 +555,9 @@ class ProjectSharingTests(unittest.TestCase):
         def move(thread):
             store = probe.ReferenceStore()
             scope = probe.ProjectScopes().resolve({'projectRoot': str(target), 'threadId': thread})
+            args = self.prepare_transfer(target, thread)
             barrier.wait(timeout=3)
-            store.follow_project(scope)
+            store.transfer_project(scope, args)
             return store.load(scope['owner'])
         with probe.ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [pool.submit(move, thread) for thread in ('A', 'B')]
@@ -455,7 +586,7 @@ class ProjectSharingTests(unittest.TestCase):
         with patch.object(probe, 'PROJECTS', old_resolver):
             result = probe.dispatch('tools/call', {'name': 'read_probe_context', '_meta': meta})['structuredContent']
         self.assertEqual(result['scopeId'], moved['scopeId'])
-        self.assertEqual(len(result['references']), 1)
+        self.assertEqual(result['references'], [])
 
     def test_corrupt_binding_fails_without_replacing_the_original_list(self):
         self.save([{'path': str(self.file)}], self.read())
@@ -482,9 +613,10 @@ class ProjectSharingTests(unittest.TestCase):
         call('save_reference_list', self.root, {'references': [{'path': str(self.file), 'category': 'Footage'}],
                                               'baseRevision': first['listRevision'], 'scopeId': first['scopeId']})
         moved = call('read_probe_context', self.folder / 'Project B')
-        self.assertEqual(moved['probeContext']['serverVersion'], '0.9.2')
+        self.assertEqual(moved['probeContext']['serverVersion'], probe.VERSION)
         self.assertNotEqual(moved['scopeId'], first['scopeId'])
-        self.assertEqual([(item['path'], item['category']) for item in moved['references']], [(str(self.file), 'Footage')])
+        self.assertEqual(moved['references'], [])
+        self.assertEqual(call('read_probe_context', self.root)['references'][0]['category'], 'Footage')
 
     def test_later_legacy_chats_do_not_bring_back_removed_paths(self):
         other = self.folder / 'other.txt'
@@ -728,6 +860,23 @@ class ThumbnailTests(unittest.TestCase):
         self.note = self.folder / "镜头笔记.txt"
         self.note.write_text("镜头一：推近\n镜头二：横移")
 
+    def test_invalid_thumbnail_index_is_a_cache_miss(self):
+        key = self.service.key(str(self.note), self.note.stat())
+        self.cache.mkdir()
+        for data in ([], None, {"status": "ok", "mime": "image/jpeg", "file": str(self.note)},
+                     {"status": "ok", "mime": "image/jpeg", "file": []}):
+            (self.cache / (key + ".json")).write_text(json.dumps(data))
+            self.assertIsNone(self.service._cached(key))
+
+    def test_concurrent_thumbnail_misses_render_once(self):
+        path = str(self.note)
+        # A second worker published the same result while this worker waited.
+        with patch.object(self.service, "_cached", side_effect=[None, {"status": "none", "duration": 5}]), \
+             patch.object(self.service, "_generate", return_value={}) as render:
+            items = self.service.get([path])
+        render.assert_not_called()
+        self.assertEqual(items[path]["duration"], 5)
+
     def test_quick_look_thumbnail_is_cached_and_reused(self):
         first = self.service.get([str(self.note)])[str(self.note)]
         self.assertEqual(first["status"], "ok")
@@ -765,7 +914,7 @@ class ThumbnailTests(unittest.TestCase):
 
     def test_pruning_survives_a_concurrent_backend_deleting_an_entry(self):
         self.cache.mkdir(parents=True, exist_ok=True)
-        for name in ("a", "b"):
+        for name in ("a" * 64, "b" * 64):
             (self.cache / (name + ".json")).write_text("{}", encoding="utf-8")
         real_glob = pathlib.Path.glob
 
@@ -776,7 +925,7 @@ class ThumbnailTests(unittest.TestCase):
                     path.unlink(missing_ok=True)
             return found
 
-        with patch.object(pathlib.Path, "glob", racing_glob):
+        with patch.object(pathlib.Path, "glob", racing_glob), patch.object(preview, "THUMB_CACHE_LIMIT", 1):
             preview.Thumbnails._prune(self.cache)  # must not raise
 
     def test_cache_is_bounded(self):
@@ -801,7 +950,8 @@ class ThumbnailTests(unittest.TestCase):
         self.assertGreater(preview.thumb_timeout(12), 60)
 
     def test_tool_only_serves_files_in_this_chats_list(self):
-        with patch.object(probe, "LIST_DIR", self.folder / "lists"), patch.object(probe, "THUMBNAILS", self.service):
+        with patch.object(probe, "LIST_DIR", self.folder / "lists"), patch.object(probe, "LOG", self.folder / "log"), \
+             patch.object(probe, "THUMBNAILS", self.service):
             call = lambda arguments, thread="A": probe.dispatch("tools/call", {"name": "read_reference_thumbnails", "arguments": arguments, "_meta": {"threadId": thread}})
             probe.dispatch("tools/call", {"name": "save_reference_list", "arguments": {"references": [{"path": str(self.note)}], "baseRevision": 0}, "_meta": {"threadId": "A"}})
             secret = str(self.folder / "other.txt")
@@ -840,6 +990,7 @@ class PickerLifecycleTests(unittest.TestCase):
     def test_helper_that_exits_before_ready_fails_at_once(self):
         helper = probe.NativePicker()
         process = subprocess.Popen(["/usr/bin/false"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)  # No background reader in this fixture.
         process.wait()
         helper.process = process
         with self.assertRaisesRegex(OSError, "退出码 1"):
@@ -858,6 +1009,61 @@ class ProtocolTests(unittest.TestCase):
         with patch.object(probe.PICKER, "shutdown"):
             probe.serve(iter(lines), output)
         return [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_malformed_calls_do_not_stop_stdio(self):
+        requests = [{"jsonrpc": "2.0", "method": "tools/call", "id": i, "params": params}
+                    for i, params in enumerate(([1], {"name": []}, {"name": "choose_reference_files", "arguments": []},
+                                                {"name": "choose_reference_files", "_meta": 5}))]
+        requests.append({"jsonrpc": "2.0", "method": "ping", "id": 10})
+        with patch.object(probe.PICKER, "select", side_effect=AssertionError("must not open picker")):
+            replies = {row["id"]: row for row in self.serve(map(json.dumps, requests))}
+        self.assertEqual(replies[10]["result"], {})
+        self.assertEqual([replies[i]["error"]["code"] for i in range(4)], [-32602] * 4)
+
+    def test_slow_save_does_not_hold_up_ping(self):
+        started, release = threading.Event(), threading.Event()
+        original = probe.dispatch
+
+        def dispatch(method, params):
+            if method == "tools/call":
+                started.set()
+                if not release.wait(2):
+                    raise AssertionError("ping blocked by saving")
+                return {}
+            release.set()
+            return original(method, params)
+
+        def lines():
+            yield json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "save_reference_list"}})
+            self.assertTrue(started.wait(1))
+            yield json.dumps({"jsonrpc": "2.0", "id": 8, "method": "ping"})
+
+        with patch.object(probe, "dispatch", side_effect=dispatch):
+            rows = self.serve(lines())
+        self.assertEqual({r["id"]: r["result"] for r in rows}, {7: {}, 8: {}})
+
+    def test_second_picker_fails_fast_without_queuing_or_cancelling_first(self):
+        started, release = threading.Event(), threading.Event()
+
+        def pick():
+            started.set()
+            release.wait(2)
+            return {"status": "cancelled", "files": []}
+
+        def lines():
+            for identifier in (7, 8):
+                yield json.dumps({"jsonrpc": "2.0", "id": identifier, "method": "tools/call",
+                                  "params": {"name": "choose_reference_files"}})
+                self.assertTrue(started.wait(1))
+            yield json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 8}})
+            release.set()
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(probe, "PICKER_LOG", Path(folder)/"pick"), \
+             patch.object(probe, "choose_files", side_effect=pick) as picker, patch.object(probe.PICKER, "cancel") as cancel:
+            rows = {r["id"]: r for r in self.serve(lines())}
+        picker.assert_called_once()
+        cancel.assert_not_called()
+        self.assertEqual(rows[8]["result"]["structuredContent"]["error"]["code"], "busy")
 
     def test_blank_lines_parse_errors_and_unknown_methods(self):
         rows = self.serve(["\n", "{bad json\n", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "nope"}) + "\n",
@@ -948,6 +1154,20 @@ class RecoveryTests(unittest.TestCase):
                 "snapshot": {"schema": 2, "references": [{"path": "/legacy.txt"}]}}, "_meta": {"threadId": "A"}})
         self.assertEqual(answer["structuredContent"]["listStatus"], "conflict")
         self.assertEqual([item["path"] for item in probe.STORE.load("A")[1]], ["/newer.txt"])
+
+    def test_commit_before_claim_checkpoint_stays_in_first_project(self):
+        store = probe.ReferenceStore()
+        store.save("thread-1", [{"path": "/legacy.txt"}], 0)
+        write = store.atomic_json
+        def interrupted(path, data):
+            if data.get("completed") is True:
+                raise OSError("disk full")
+            write(path, data)
+        with patch.object(store, "atomic_json", side_effect=interrupted):
+            with self.assertRaises(OSError):
+                store.migrate("project:id:first", "thread-1")
+        self.assertEqual(store.migrate("project:id:second", "thread-1")[1], [])
+        self.assertEqual(store.load("project:id:first")[1][0]["path"], "/legacy.txt")
 
     def test_a_failed_migration_does_not_strand_the_legacy_list(self):
         legacy = self.folder / "legacy.txt"

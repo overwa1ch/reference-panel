@@ -23,7 +23,11 @@ class ImportTests(unittest.TestCase):
         self.files = [self.root / f'{i}.txt' for i in range(4)]
         for path in self.files:
             path.write_text('original fixture')
-        for key, val in [('LIST_DIR', self.folder / 'state/lists'), ('PROJECTS', probe.ProjectScopes())]:
+        env = patch.dict(os.environ, REFERENCE_PROJECT_ROOT='', REFERENCE_PROBE_LOG=str(self.folder / 'log'))
+        env.start()
+        self.addCleanup(env.stop)
+        for key, val in [('LIST_DIR', self.folder / 'state/lists'), ('LOG', self.folder / 'log'),
+                         ('PROJECTS', probe.ProjectScopes())]:
             p = patch.object(probe, key, val); p.start(); self.addCleanup(p.stop)
         self.scope = probe.PROJECTS.resolve({'projectRoot': str(self.root)})
 

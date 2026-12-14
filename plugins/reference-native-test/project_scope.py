@@ -17,15 +17,19 @@ def project_root(value):
     return None
 
 
-def codex_thread_project(thread_id):
-    """Read only a stored thread's routing summary through the public API."""
+def codex_executable():
     executable = os.environ.get('CODEX_BIN') or shutil.which('codex')
     if not executable:
         for candidate in ('/Applications/Codex.app/Contents/Resources/codex',
                           '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'):
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-                executable = candidate
-                break
+                return candidate
+    return executable
+
+
+def codex_thread_project(thread_id):
+    """Read only a stored thread's routing summary through the public API."""
+    executable = codex_executable()
     if not executable:
         return None
     inbox = queue.Queue()
